@@ -11,7 +11,7 @@ Data: 09/11/2026. Registra as respostas do responsável às perguntas bloqueante
 | `baseline_commit` | `d7113cf` (primeiro commit do repositório; a rastreabilidade até `2b01de05…` segue perdida — R-19 de `37`) |
 | `requirements` | FR-001, FR-002, FR-003, FR-021, FR-026; NFR-011, NFR-012 |
 | `decisions` | Q1 → `adr/ADR-011`. Q2, Q3, Q4 → seções 2, 3 e 4 deste documento |
-| `open_questions` | **Q8** e **Q9**, abertas por estas respostas. Q5 e Q6 de `36` seguem abertas |
+| `open_questions` | Q5 e Q6 de `36`. Q8 decidida por `adr/ADR-012` (proposto, aguardando veto); Q9 e a regra de quatro olhos confirmadas pelo responsável em 09/11/2026 |
 | `next_gate` | G01 da F-01, agora destravado quanto a Q1–Q4; depende de revisão humana das consequências abaixo |
 
 Nenhum documento existente do pacote foi alterado. `31_DECISOES_ABERTAS.md` continua listando as decisões 1 e 4 como abertas; elas estão respondidas aqui, e `31` só deve ser editado quando houver uma revisão do pacote que também refaça `MANIFESTO_DOCUMENTAL.md`.
@@ -51,6 +51,8 @@ Consequência operacional a aceitar conscientemente: **o número não diz em que
 **D2.4 — Lacunas são permitidas e registradas.** Transação revertida consome número. Alternativa seria reaproveitar, que é como se cria colisão. Lacuna não é erro; cada alocação fica registrada com ator, instante e resultado.
 
 **D2.5 — Teto explícito.** 5 dígitos dão 99.999 OS por tipo, por ano, por conta. Ao esgotar, o sistema **recusa a criação e alerta**; não estende o número nem reinicia. Esgotar é evento operacional, não exceção silenciosa.
+
+**Estado: D2.1 a D2.6 CONFIRMADAS pelo responsável em 09/11/2026**, incluindo D2.2 e sua consequência explícita de que o número não identifica a filial.
 
 **D2.6 — OS legadas não são renumeradas.** As da baseline têm formato `OS-2026-00001` — prefixo `OS-` com hífen, que **não colide** com `OFI`/`PIN`. Decisão: a OS importada preserva seu número original num campo próprio (`numeroLegado`) e não recebe número novo. Isto resolve o cenário de teste F01-T09 ("número legado colidindo com a sequência nova") de forma estrutural: os espaços de numeração são disjuntos por construção.
 
@@ -94,7 +96,7 @@ Para uma oficina pequena isso é a realidade — não há oito pessoas. Mas ent�
 
 > **Quatro olhos por usuário, não por papel.** A liberação da entrega precisa ser feita por um usuário **diferente** daquele que confirmou o reparo. Dois gestores bastam. Quando a conta tem um único usuário ativo, o sistema **registra explicitamente** que a entrega foi liberada sem segregação, e esse registro aparece na auditoria. Não bloqueia a oficina de um dono só; torna a exceção visível em vez de invisível.
 
-Isto precisa de aprovação: é regra de negócio, não escolha técnica.
+**CONFIRMADO pelo responsável em 09/11/2026.** A regra de quatro olhos por usuário passa a valer: a liberação da entrega exige usuário diferente de quem confirmou o reparo, e a conta de usuário único registra explicitamente a ausência de segregação na auditoria. Obrigação OB-15: teste que prove que o mesmo usuário não consegue confirmar e liberar, e que o registro de exceção é gravado quando a conta tem um só usuário ativo.
 
 ---
 
@@ -114,7 +116,17 @@ Efeitos diretos:
 |---|---|---|---|
 | **Q9** | E a OS **aberta por engano** — placa errada, cliente desistiu antes de qualquer serviço, veículo abandonado no pátio há meses? Cancelamento é a mesma coisa que "encerrar sem entrega"? | "Não encerra sem entrega" responde o fluxo normal, mas deixa o erro e o abandono sem saída: hoje essas OS ficariam abertas para sempre, poluindo o pátio e as métricas. Cancelar **não** é encerrar — é anular. São transições diferentes, com efeitos diferentes no histórico e no saldo | G01, G03 |
 
-Proposta a confirmar, caso ajude a responder: cancelamento permitido **somente antes de qualquer execução de serviço**, feito por `gestor`, com motivo obrigatório, preservando o registro e o número consumido (não há reaproveitamento — D2.4). O veículo abandonado é problema distinto e provavelmente jurídico, não de software.
+**RESPONDIDA — CONFIRMADO pelo responsável em 09/11/2026.** Cancelamento é transição distinta de encerramento e fica permitido **somente antes de qualquer execução de serviço**, por `gestor`, com motivo obrigatório, preservando o registro e o número consumido — não há reaproveitamento, por D2.4.
+
+Consequências: `cancelled` é um terceiro estado do ciclo de vida, e **isto altera o enum `open|delivered`** hoje declarado em `WorkOrderView` no contrato `07` e em `OrderPhase` de `03`. A boa notícia da seção 4 fica parcialmente desfeita: o enum precisa de um valor a mais. A distinção que se preserva é a que importa — cancelar não é entregar, e uma OS cancelada nunca contou como atendimento concluído.
+
+O veículo abandonado permanece **fora do escopo de software**: é questão jurídica, e nenhuma transição do sistema o resolve. Registrado como limite, não como lacuna.
+
+| ID | Obrigação | Onde fecha |
+|---|---|---|
+| OB-16 | `cancelled` acrescentado a `OrderPhase` em `03` e ao enum de `WorkOrderView` em `07` | G03, G07 |
+| OB-17 | Teste: cancelamento recusado depois da primeira execução de serviço | G07 |
+| OB-18 | Teste: número de OS cancelada não é reaproveitado | G07 |
 
 ---
 
@@ -129,14 +141,15 @@ Proposta a confirmar, caso ajude a responder: cancelamento permitido **somente a
 | Q5 — cloud, região, orçamento | Aberta. **Agora pesa mais**: ADR-010 e ADR-011 dependem de um PostgreSQL operado |
 | Q6 — volume real dos dados locais | Aberta. Não bloqueia o dry-run com fixtures |
 | Q7 — autoridade de persistência | Respondida por `adr/ADR-010` |
-| **Q8** — mecânica e pintura na mesma visita | **Nova.** Bloqueia G01 e G03 |
-| **Q9** — cancelamento de OS aberta por engano | **Nova.** Bloqueia G01 e G03 |
+| **Q8** — mecânica e pintura na mesma visita | **Decidida** por `adr/ADR-012`: visita como entidade, até duas OS por visita (uma por tipo), veículo só sai quando todas forem entregues. **Altera FR-003** e aguarda veto |
+| **Q9** — cancelamento de OS aberta por engano | **Confirmada.** Acrescenta o estado `cancelled`; altera o enum do contrato `07` e de `03` |
+| Quatro olhos na entrega | **Confirmada.** Por usuário, não por papel |
 
 **Gates:** todos permanecem `pending`. Respostas a perguntas bloqueantes removem o bloqueio; não produzem evidência nem aprovação. G01 ainda exige revisão por produto e oficina das consequências das seções 2, 3 e 4 — em especial D2.2 (número não identifica filial), a segregação de funções e as duas perguntas novas.
 
 ## 6. Próximos passos
 
-1. **Responsável:** confirmar ou corrigir D2.1 a D2.6, decidir a regra de quatro olhos, e responder Q8 e Q9. D2.2 é a mais urgente: **depois de emitido, número não se renumera.**
+1. **Responsável:** vetar ou deixar seguir `adr/ADR-012`. É a única decisão desta rodada que **altera um requisito existente** (FR-003) e a mais cara de desfazer depois que números forem emitidos.
 2. **Responsável:** responder Q5. Sem banco operado, ADR-010 e ADR-011 não se sustentam.
 3. **Agente:** com Q8 e Q9 respondidas, atualizar a matriz de testes da seção 12 de `36` — ela segue preliminar enquanto `12`–`19` não forem lidos — e substituir F01-T15 pelo seu oposto.
 4. **Engenheiro formal:** expandir o schema Z com o número da OS e a injetividade por `(conta, tipo, ano)`, fechando D-01 e a obrigação de prova ausente para INV-02.
