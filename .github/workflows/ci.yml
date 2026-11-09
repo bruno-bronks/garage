@@ -37,8 +37,8 @@ jobs:
           # Por isso aqui se fixa o glob E se confere a contagem.
           arquivos=$(ls tests/*.test.mjs | wc -l)
           echo "arquivos de teste: $arquivos"
-          if [ "$arquivos" -lt 18 ]; then
-            echo "FALHA: esperados ao menos 18 arquivos de teste, achados $arquivos"
+          if [ "$arquivos" -lt 19 ]; then
+            echo "FALHA: esperados ao menos 19 arquivos de teste, achados $arquivos"
             exit 1
           fi
 
@@ -57,9 +57,9 @@ jobs:
             exit 1
           fi
           # 149 da baseline herdada + 17 de caracterização (37, seção 6)
-          # + 11 da numeração da fatia F-01. Subir este piso a cada fatia:
-          # um piso defasado deixa remover testes novos sem o CI notar.
-          if [ "$passou" -lt 177 ]; then
+          # + 11 da numeração + 12 de isolamento da fatia F-01. Subir este piso
+          # a cada fatia: um piso defasado deixa remover testes sem o CI notar.
+          if [ "$passou" -lt 189 ]; then
             echo "FALHA: contagem caiu para $passou; esperado ao menos 166."
             echo "Teste removido é achado, não ruído. Ver 37, seção 6."
             exit 1
