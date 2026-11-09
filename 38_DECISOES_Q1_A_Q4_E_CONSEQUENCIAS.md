@@ -138,10 +138,10 @@ O veículo abandonado permanece **fora do escopo de software**: é questão jur�
 | Q2 — número da OS | **Respondida** no formato. Seis decisões derivadas (D2.1 a D2.6) aguardam confirmação |
 | Q3 — tenant e papéis | **Respondida.** A segregação de funções precisa de decisão (seção 3) |
 | Q4 — encerramento sem entrega | **Respondida.** Fecha L-01 e D-07 |
-| Q5 — cloud, região, orçamento | Aberta. **Agora pesa mais**: ADR-010 e ADR-011 dependem de um PostgreSQL operado |
+| Q5 — cloud, região, orçamento | **Respondida em 09/11/2026: "no momento orçamento 0".** Consequência em `adr/ADR-013`: D1 passa a ser a autoridade, ADR-010 é substituída, ADR-011 é emendada (só muda o armazenamento da sessão) e ADR-002 fica contraditada, pendente de revisão |
 | Q6 — volume real dos dados locais | Aberta. Não bloqueia o dry-run com fixtures |
 | Q7 — autoridade de persistência | Respondida por `adr/ADR-010` |
-| **Q8** — mecânica e pintura na mesma visita | **Decidida** por `adr/ADR-012`: visita como entidade, até duas OS por visita (uma por tipo), veículo só sai quando todas forem entregues. **Altera FR-003** e aguarda veto |
+| **Q8** — mecânica e pintura na mesma visita | **Decidida e não vetada** em 09/11/2026. `adr/ADR-012`: visita como entidade, até duas OS por visita (uma por tipo), veículo só sai quando todas forem entregues. **Altera FR-003** (OB-14) |
 | **Q9** — cancelamento de OS aberta por engano | **Confirmada.** Acrescenta o estado `cancelled`; altera o enum do contrato `07` e de `03` |
 | Quatro olhos na entrega | **Confirmada.** Por usuário, não por papel |
 
@@ -149,8 +149,8 @@ O veículo abandonado permanece **fora do escopo de software**: é questão jur�
 
 ## 6. Próximos passos
 
-1. **Responsável:** vetar ou deixar seguir `adr/ADR-012`. É a única decisão desta rodada que **altera um requisito existente** (FR-003) e a mais cara de desfazer depois que números forem emitidos.
-2. **Responsável:** responder Q5. Sem banco operado, ADR-010 e ADR-011 não se sustentam.
+1. **Responsável:** confirmar que o login só por provedor OIDC gratuito serve na prática — **toda pessoa da oficina precisará de uma conta nesse provedor**, porque link por e-mail exige remetente e remetente é custo (ADR-013, decisão 4). Se não servir, Q5 volta a ficar aberta.
+2. **Agente:** confirmar na documentação da plataforma a janela de backup do D1 na faixa gratuita (OB-23). Enquanto não confirmada, tratar como ausente.
 3. **Agente:** com Q8 e Q9 respondidas, atualizar a matriz de testes da seção 12 de `36` — ela segue preliminar enquanto `12`–`19` não forem lidos — e substituir F01-T15 pelo seu oposto.
 4. **Engenheiro formal:** expandir o schema Z com o número da OS e a injetividade por `(conta, tipo, ano)`, fechando D-01 e a obrigação de prova ausente para INV-02.
 5. **Donos de API:** corrigir D-02 e D-04 e formalizar os cinco recursos de D-03, conforme `36`. O enum `open|delivered` fica como está — Q4 o confirmou.
