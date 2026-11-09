@@ -1,0 +1,145 @@
+name: CI
+
+# Recorte deliberado, conforme 39_RECORTE_DE_ESCOPO_ORCAMENTO_ZERO.md:
+# orçamento zero, então apenas o que é gratuito em repositório público.
+# Não há DAST, não há telemetria, não há deploy automatizado (GitOps adiado).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    name: Suíte de testes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      # A suíte não depende de node_modules: roda só com a biblioteca padrão.
+      # Por isso este job não instala nada e leva segundos.
+      - name: Rodar testes
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # R-21 de 37: `node --test tests/` (diretório, sem glob) falha com
+          # MODULE_NOT_FOUND, reporta "tests 1 / fail 1" e mesmo assim sai com
+          # código 0. Um CI escrito assim fica verde sem ter rodado a suíte.
+          # Por isso aqui se fixa o glob E se confere a contagem.
+          arquivos=$(ls tests/*.test.mjs | wc -l)
+          echo "arquivos de teste: $arquivos"
+          if [ "$arquivos" -lt 15 ]; then
+            echo "FALHA: esperados ao menos 15 arquivos de teste, achados $arquivos"
+            exit 1
+          fi
+
+          node --test tests/*.test.mjs | tee saida.txt
+
+          passou=$(grep -oP '^.\s*pass \K[0-9]+' saida.txt | tail -1)
+          falhou=$(grep -oP '^.\s*fail \K[0-9]+' saida.txt | tail -1)
+          echo "pass=$passou fail=$falhou"
+
+          if [ -z "$passou" ] || [ -z "$falhou" ]; then
+            echo "FALHA: não foi possível ler a contagem — a suíte pode não ter rodado"
+            exit 1
+          fi
+          if [ "$falhou" -ne 0 ]; then
+            echo "FALHA: $falhou teste(s) falhando"
+            exit 1
+          fi
+          # 149 da baseline herdada + 17 de caracterização (37, seção 6).
+          if [ "$passou" -lt 166 ]; then
+            echo "FALHA: contagem caiu para $passou; esperado ao menos 166."
+            echo "Teste removido é achado, não ruído. Ver 37, seção 6."
+            exit 1
+          fi
+
+  contrato:
+    name: Contrato (estrutural)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - run: pip install --disable-pip-version-check pyyaml
+
+      # Parse, resolução de $ref e coerência de precondição (D-02).
+      # NÃO é validação normativa: openapi-spec-validator segue not_run.
+      - run: python -I scripts/verify-contract.py
+
+  segredos:
+    name: Varredura de segredos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # AGENTS.md: não transportar segredos em commits, Markdown ou exemplos.
+      - name: Procurar literais de credencial
+        shell: bash
+        run: |
+          set -uo pipefail
+          # A aspa depois do separador é obrigatória no padrão. Sem ela, um
+          # `const firstToken = initializationTokens[0]` vira falso positivo.
+          # tests/ sai porque suas fixtures são declaradamente falsas
+          # ('test-key-not-real'); public/vendor/ sai por ser código de terceiro.
+          padrao='(api[_-]?key|secret|token|password|senha|bearer)["'"'"'`]?[[:space:]]*[:=][[:space:]]*["'"'"'`][A-Za-z0-9_/+=-]{16,}'
+          achados=$(grep -rniE "$padrao" \
+            --include='*.ts' --include='*.tsx' --include='*.mjs' --include='*.js' \
+            --include='*.json' --include='*.md' --include='*.yml' --include='*.sh' \
+            . 2>/dev/null \
+            | grep -v node_modules \
+            | grep -v package-lock.json \
+            | grep -v '^./tests/' \
+            | grep -v '^./public/vendor/' \
+            || true)
+          if [ -n "$achados" ]; then
+            echo "FALHA: possível credencial literal:"
+            echo "$achados"
+            exit 1
+          fi
+          echo "nenhum literal de credencial fora de tests/"
+
+      - name: Conferir que .env não foi versionado
+        shell: bash
+        run: |
+          set -uo pipefail
+          if git ls-files | grep -E '(^|/)\.env' | grep -v '\.env\.example$'; then
+            echo "FALHA: arquivo .env versionado"
+            exit 1
+          fi
+          echo "nenhum .env versionado"
+
+  # Lint e typecheck exigem `npm ci` (~500 MB) e dependem de vinext beta e do
+  # plugin Cloudflare. NÃO foi possível verificar localmente que a instalação
+  # completa funciona nesta máquina, então este job fica separado dos demais:
+  # se quebrar, quebra sozinho e não esconde o resultado da suíte.
+  lint:
+    name: Lint e typecheck (não verificado localmente)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - run: npm ci --prefer-offline --no-audit --fund=false
+
+      - run: npm run lint
+
+      - run: npx tsc --noEmit
