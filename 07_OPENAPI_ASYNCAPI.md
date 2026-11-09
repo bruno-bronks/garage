@@ -1,5 +1,14 @@
 # 07 — OpenAPI e AsyncAPI
 
+> **Revisado em 09/11/2026.** Correções de D-02, D-03 e D-04 de `36_ANALISE_G0_E_PLANO_FATIA_F01.md`, mais o estado `cancelled` de Q9 (`38`). O hash deste arquivo em `MANIFESTO_DOCUMENTAL.md` refere-se à distribuição original; as revisões posteriores estão no histórico git.
+>
+> - **D-02** — `412` e `428` ficaram **apenas** nas três operações que declaram `If-Match` (`executeWorkOrderCommand`, `updateClient`, `commitImport`), e `409` apenas onde há `If-Match` ou `Idempotency-Key`. Antes, o conjunto havia sido aplicado em bloco às seis operações, dando a ler que `createWorkOrder` tinha controle de concorrência que ele não tem — a proteção da criação é a `Idempotency-Key`. Verificado por script: 15 operações, nenhuma incoerente.
+> - **D-03** — acrescentados os cinco recursos que a fatia F-01 exigia e que só existiam como linha de catálogo em `35`: `GET /v1/me/tenants`, clientes, veículos, listagem de OS e importação com dry-run e commit. O contrato passou de 6 para 15 operações. A listagem de OS usa o caminho `/v1/work-orders-list` porque `/v1/work-orders` é só criação.
+> - **D-04** — `WorkOrderView` passou a sustentar a tela de recepção: `number`, `type`, `visitId`, `branchId`, `clientId`, `complaint`, `keysReceived`, `belongings` e, separados conforme AUD-04, `reportedReceivedAt` (declarado pelo operador) e `serverReceivedAt` (autenticado pelo servidor, origem do ano do número).
+> - **`cancelled`** — acrescentado ao enum de `status`, com `cancellationReason` obrigatório nesse estado. Cancelar não é entregar (FR-003a).
+>
+> Alterações decorrentes de `adr/ADR-012`: o número segue `^(OFI|PIN)[0-9]{4}[0-9]{5}$` e toda OS pertence a uma visita. **Não validado normativamente**: parse e resolução de `$ref` passam (84 refs no OpenAPI, 15 no AsyncAPI, zero quebrados), mas `openapi-spec-validator` e o schema oficial do AsyncAPI seguem `not_run`.
+
 PROPOSTO, revisão de contrato 0.1.0. Os blocos YAML são contratos de desenho do núcleo, não endpoints novos existentes. G07 exige validação normativa, exemplos, lint, compatibilidade de SDK/parser e revisão dos consumidores. Nesta entrega, sintaxe, referências internas e schemas foram preparados para verificação local; o relatório final informa exatamente o que foi executado.
 
 ## Política de comandos
@@ -82,18 +91,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '412': &id006
-          description: Revisão obsoleta
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '428': &id007
-          description: Precondição obrigatória ausente
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '429': &id008
           description: Limite atingido
           content:
@@ -123,9 +120,6 @@ paths:
         '401': *id002
         '403': *id003
         '404': *id004
-        '409': *id005
-        '412': *id006
-        '428': *id007
         '429': *id008
         '503': *id009
   /v1/work-orders/{orderId}/commands:
@@ -154,8 +148,18 @@ paths:
         '403': *id003
         '404': *id004
         '409': *id005
-        '412': *id006
-        '428': *id007
+        '412': &id006
+          description: If-Match divergente; revisão do agregado obsoleta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '428': &id007
+          description: If-Match ausente em mutação de OS existente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '429': *id008
         '503': *id009
   /v1/work-orders/{orderId}/delivery-readiness:
@@ -175,9 +179,6 @@ paths:
         '401': *id002
         '403': *id003
         '404': *id004
-        '409': *id005
-        '412': *id006
-        '428': *id007
         '429': *id008
         '503': *id009
   /v1/analyses:
@@ -204,8 +205,6 @@ paths:
         '403': *id003
         '404': *id004
         '409': *id005
-        '412': *id006
-        '428': *id007
         '429': *id008
         '503': *id009
   /v1/assets/upload-grants:
@@ -227,6 +226,230 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UploadGrant'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '429': *id008
+        '503': *id009
+  /v1/me/tenants:
+    get:
+      operationId: listMyTenants
+      description: Contas e filiais onde a identidade autenticada tem membership.
+        Resolvido no servidor; X-Tenant-Id nao se aplica e nao e aceito aqui.
+      responses:
+        '200':
+          description: Membership da identidade autenticada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipList'
+        '400': *id001
+        '401': *id002
+        '429': *id008
+        '503': *id009
+  /v1/clients:
+    get:
+      operationId: listClients
+      parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Query'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Clientes da conta autorizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientPage'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '429': *id008
+        '503': *id009
+    post:
+      operationId: createClient
+      parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Idempotency'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientInput'
+      responses:
+        '201':
+          description: Cliente criado na conta autorizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientView'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '409': *id005
+        '429': *id008
+        '503': *id009
+  /v1/clients/{clientId}:
+    patch:
+      operationId: updateClient
+      description: Altera o cadastro do cliente. Nao reescreve o clientSnapshot de
+        OS ja gravadas; o rotulo historico e preservado.
+      parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/ClientId'
+      - $ref: '#/components/parameters/Idempotency'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientInput'
+      responses:
+        '200':
+          description: Cadastro atualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientView'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '412': *id006
+        '428': *id007
+        '429': *id008
+        '503': *id009
+  /v1/vehicles:
+    get:
+      operationId: listVehicles
+      parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Query'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Veiculos da conta autorizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VehiclePage'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '429': *id008
+        '503': *id009
+    post:
+      operationId: createVehicle
+      description: Placa nao e chave de autenticacao nem identificador universal
+        (FR-002). Duas visitas da mesma placa nao fundem cadastro automaticamente.
+      parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Idempotency'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VehicleInput'
+      responses:
+        '201':
+          description: Veiculo criado na conta autorizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VehicleView'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '409': *id005
+        '429': *id008
+        '503': *id009
+  /v1/work-orders-list:
+    get:
+      operationId: listWorkOrders
+      description: Tela de patio. Projecao; nao autoriza entrega por cache (FR-021).
+        Caminho distinto de /v1/work-orders porque aquele e somente criacao.
+      parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Cursor'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - open
+          - delivered
+          - cancelled
+      - name: type
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - OFI
+          - PIN
+      responses:
+        '200':
+          description: Pagina de OS da conta autorizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrderPage'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '429': *id008
+        '503': *id009
+  /v1/imports/dry-runs:
+    post:
+      operationId: createImportDryRun
+      description: Simulacao. Nao grava registro de negocio. Relata conflito de numero
+        legado, blob ausente e colisao de placa sem fundir cadastro (FR-022).
+      parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Idempotency'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportBatch'
+      responses:
+        '201':
+          description: Relatorio de simulacao; idempotente por Idempotency-Key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportReport'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '409': *id005
+        '429': *id008
+        '503': *id009
+  /v1/imports/{importId}/commit:
+    post:
+      operationId: commitImport
+      description: Aplica um dry-run previamente revisado. Exige If-Match do relatorio
+        para garantir que o operador aprovou exatamente aquele resultado.
+      parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/ImportId'
+      - $ref: '#/components/parameters/Idempotency'
+      - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          description: Importacao aplicada ou replay do resultado original
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportReport'
         '400': *id001
         '401': *id002
         '403': *id003
@@ -272,6 +495,32 @@ components:
       in: path
       required: true
       schema: *id010
+    ClientId:
+      name: clientId
+      in: path
+      required: true
+      schema: *id010
+    ImportId:
+      name: importId
+      in: path
+      required: true
+      schema: *id010
+    Query:
+      name: q
+      in: query
+      required: false
+      description: Busca textual no escopo da conta. Nunca amplia escopo.
+      schema:
+        type: string
+        maxLength: 120
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Cursor opaco de paginacao; valido apenas dentro da conta que o emitiu.
+      schema:
+        type: string
+        maxLength: 512
   schemas:
     Error:
       type: object
@@ -388,18 +637,68 @@ components:
         revision:
           type: integer
           minimum: 1
+        number:
+          description: Número da OS; prefixo por tipo, ano e sequência de 5 dígitos. Único por conta e imutável.
+          type: string
+          pattern: '^(OFI|PIN)[0-9]{4}[0-9]{5}$'
+        type:
+          description: Tipo de serviço. Fixado na criação; não muda. Escopo do outro tipo abre uma segunda OS na mesma visita.
+          type: string
+          enum:
+          - OFI
+          - PIN
+        visitId:
+          description: Visita a que esta OS pertence. O veículo só sai do pátio quando todas as OS da visita estiverem entregues.
+          allOf:
+          - *id010
+        branchId:
+          description: Filial. Escopo interno da conta; não é fronteira de isolamento e não aparece no número.
+          type:
+          - string
+          - 'null'
+          format: uuid
+        clientId: *id010
         vehicleId: *id010
         status:
           type: string
           enum:
           - open
           - delivered
+          - cancelled
+        cancellationReason:
+          description: Obrigatório quando status é cancelled; nulo nos demais. Cancelar não é entregar.
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
+        complaint: *id011
+        keysReceived:
+          type: integer
+          minimum: 0
+          maximum: 10
+        belongings: *id011
+        reportedReceivedAt:
+          description: Instante declarado pelo operador na recepção. Não é prova; pode divergir do ano do número.
+          type: string
+          format: date-time
+        serverReceivedAt:
+          description: Instante autenticado do servidor no momento da gravação. É dele que sai o ano do número.
+          type: string
+          format: date-time
         etag: *id011
       required:
       - id
       - revision
+      - number
+      - type
+      - visitId
+      - clientId
       - vehicleId
       - status
+      - complaint
+      - keysReceived
+      - reportedReceivedAt
+      - serverReceivedAt
       - etag
     CommandResult:
       type: object
@@ -910,6 +1209,301 @@ components:
           RecordReceipt: '#/components/schemas/RecordReceipt'
           ReverseReceipt: '#/components/schemas/ReverseReceipt'
           DeliverOrder: '#/components/schemas/DeliverOrder'
+    MembershipList:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              tenantId: *id010
+              tenantName: *id011
+              branchId:
+                type:
+                - string
+                - 'null'
+                format: uuid
+              branchName:
+                type:
+                - string
+                - 'null'
+                maxLength: 200
+              role:
+                description: Papel por membership, nao por pessoa. Resolvido no servidor.
+                type: string
+                enum:
+                - gestor
+                - revisor
+            required:
+            - tenantId
+            - tenantName
+            - role
+      required:
+      - items
+    ClientInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        phone:
+          description: Somente digitos, DDD incluido, sem codigo de pais.
+          type: string
+          pattern: '^[0-9]{10,11}$'
+        email:
+          type:
+          - string
+          - 'null'
+          format: email
+          maxLength: 160
+      required:
+      - name
+      - phone
+    ClientView:
+      type: object
+      additionalProperties: false
+      properties:
+        id: *id010
+        name:
+          type: string
+          maxLength: 120
+        phone:
+          type: string
+          pattern: '^[0-9]{10,11}$'
+        email:
+          type:
+          - string
+          - 'null'
+          format: email
+        etag: *id011
+      required:
+      - id
+      - name
+      - phone
+      - etag
+    ClientPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/ClientView'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+          maxLength: 512
+      required:
+      - items
+    VehicleInput:
+      type: object
+      additionalProperties: false
+      properties:
+        clientId: *id010
+        plate:
+          description: Placa normalizada, sem separador. Nao e chave de autenticacao.
+          type: string
+          pattern: '^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$'
+        brand:
+          type: string
+          minLength: 1
+          maxLength: 60
+        model:
+          type: string
+          minLength: 1
+          maxLength: 100
+        color:
+          type: string
+          minLength: 1
+          maxLength: 40
+        year:
+          type: integer
+          minimum: 1950
+          maximum: 2100
+        km:
+          type: integer
+          minimum: 0
+          maximum: 2000000
+      required:
+      - clientId
+      - plate
+      - brand
+      - model
+      - color
+      - year
+      - km
+    VehicleView:
+      type: object
+      additionalProperties: false
+      properties:
+        id: *id010
+        clientId: *id010
+        plate:
+          type: string
+          pattern: '^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$'
+        brand:
+          type: string
+          maxLength: 60
+        model:
+          type: string
+          maxLength: 100
+        color:
+          type: string
+          maxLength: 40
+        year:
+          type: integer
+        km:
+          type: integer
+        etag: *id011
+      required:
+      - id
+      - clientId
+      - plate
+      - brand
+      - model
+      - color
+      - year
+      - km
+      - etag
+    VehiclePage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/VehicleView'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+          maxLength: 512
+      required:
+      - items
+    WorkOrderPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/WorkOrderView'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+          maxLength: 512
+      required:
+      - items
+    ImportBatch:
+      type: object
+      additionalProperties: false
+      properties:
+        sourceLabel:
+          description: Origem declarada do lote. Rotulo, nao prova de procedencia.
+          type: string
+          maxLength: 200
+        synthetic:
+          description: Marca lote de fixture. A primeira prova nao migra dado real.
+          type: boolean
+        payload:
+          description: Export JSON do cliente legado, no formato bronks-garage-v1.
+          type: object
+        assetManifest:
+          description: Ids esperados no IndexedDB. A baseline nao produz este manifesto;
+            ele precisa ser construido na exportacao, nao lido dela (D-13).
+          type: array
+          maxItems: 10000
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              assetId: *id010
+              kind:
+                type: string
+                enum:
+                - photo
+                - model
+                - engine-model
+                - engineering-document
+              sha256:
+                type: string
+                pattern: '^[0-9a-f]{64}$'
+            required:
+            - assetId
+            - kind
+            - sha256
+      required:
+      - sourceLabel
+      - synthetic
+      - payload
+    ImportReport:
+      type: object
+      additionalProperties: false
+      properties:
+        importId: *id010
+        dryRun:
+          type: boolean
+        counts:
+          type: object
+          additionalProperties: false
+          properties:
+            clients:
+              type: integer
+              minimum: 0
+            vehicles:
+              type: integer
+              minimum: 0
+            workOrders:
+              type: integer
+              minimum: 0
+          required:
+          - clients
+          - vehicles
+          - workOrders
+        conflicts:
+          description: Conflito nunca e resolvido automaticamente. Nenhuma renumeracao
+            silenciosa e nenhum merge por placa.
+          type: array
+          maxItems: 10000
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              kind:
+                type: string
+                enum:
+                - legacy-number-collision
+                - missing-asset-blob
+                - duplicate-plate
+                - unparseable-record
+              sourceRef:
+                type: string
+                maxLength: 200
+              detail:
+                type: string
+                maxLength: 2000
+            required:
+            - kind
+            - sourceRef
+            - detail
+        etag: *id011
+      required:
+      - importId
+      - dryRun
+      - counts
+      - conflicts
+      - etag
 ```
 
 ## Eventos e operação

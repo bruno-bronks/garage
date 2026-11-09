@@ -2,9 +2,20 @@
 
 Status: PROPOSTO para revisão do responsável pelo produto, oficina, segurança e arquitetura.
 
+> **Revisado em 09/11/2026.** Personas, FR-003 e FR-020 alterados pelas respostas às perguntas bloqueantes Q3, Q4, Q8 e Q9, registradas em `38_DECISOES_Q1_A_Q4_E_CONSEQUENCIAS.md` e em `adr/ADR-012`. O hash deste arquivo em `MANIFESTO_DOCUMENTAL.md` refere-se à distribuição original; as revisões posteriores estão no histórico git.
+
 ## Personas e autoridade
 
-Recepção registra entrada e contato; inspetor revisa avarias; mecânico registra testes/causas; gestor programa e revisa orçamento; caixa registra recebimentos; responsável de qualidade/entrega aceita conferências; administrador gerencia membros; cliente pode vir a autorizar por canal remoto específico. A mesma pessoa pode ter mais de um papel, mas o servidor verifica a permissão de cada comando. IA nunca recebe papel humano de confirmação, caixa ou liberação.
+A conta é a oficina e é a fronteira de isolamento. Uma conta pode ter filiais; filial é escopo interno, não isolamento. Há **dois papéis**, atribuídos por membership (pessoa × conta), não por pessoa (Q3):
+
+| Papel | Autoridade |
+|---|---|
+| `revisor` | Recebe o veículo, registra contato e condições, revisa avarias, registra testes e causas, confirma o reparo |
+| `gestor` | Tudo do revisor, mais: programar e revisar orçamento, registrar recebimentos, aceitar conferência, liberar entrega, cancelar OS e gerenciar membros |
+
+**Segregação de funções por usuário, não por papel.** `01` separava antes oito funções justamente para que quem confirma o reparo não fosse quem libera a entrega. Com dois papéis essa separação não existe mais no papel, então passa a existir no usuário: **a liberação da entrega exige um usuário diferente daquele que confirmou o reparo.** Quando a conta tem um único usuário ativo, a entrega é permitida e o sistema **registra explicitamente na auditoria que não houve segregação** — a exceção fica visível em vez de invisível.
+
+O cliente final não é membership; autorização remota por ele é decisão à parte, ainda aberta. O servidor verifica a permissão de cada comando. **IA nunca recebe papel humano de confirmação, caixa ou liberação.**
 
 ## Requisitos funcionais verificáveis
 
@@ -12,7 +23,8 @@ Recepção registra entrada e contato; inspetor revisa avarias; mecânico regist
 |---|---|---|---|---|
 | FR-001 | Identidade e oficina | Usuário autenticado seleciona uma oficina onde possui membership; servidor resolve ator, papéis e escopo. | SPEC-010 | INV-01 |
 | FR-002 | Cliente e veículo | Cliente e veículo físico têm identidade persistente; placa não é chave de autenticação nem identificador universal. | SPEC-001 | INV-01 |
-| FR-003 | Recepção e OS | Cada visita gera OS única por tenant, com condições, contato e horário; uma placa não abre duas visitas ativas sem tratamento explícito. | SPEC-001 | INV-02 |
+| FR-003 | Recepção, visita e OS | A **visita** é a estadia física do veículo e registra condições, contato e horário; uma placa não tem duas visitas ativas na mesma conta sem tratamento explícito. Cada visita gera **de uma a duas OS, no máximo uma por tipo** (`OFI` mecânica, `PIN` pintura e lanternagem). O número é único por conta e imutável; o tipo não muda depois de emitido — escopo do outro tipo abre a segunda OS. | SPEC-001 | INV-02 |
+| FR-003a | Cancelamento de OS | OS aberta por engano é **cancelada**, não encerrada. Permitido somente antes de qualquer execução de serviço, por `gestor`, com motivo obrigatório. O número consumido não é reaproveitado e o registro é preservado. Cancelar nunca conta como atendimento concluído. | SPEC-001 | INV-02 |
 | FR-004 | Retorno | Nova visita pode referenciar OS anterior do mesmo tenant/veículo, sem reabrir ou sobrescrever comprovante passado. | SPEC-009 | INV-08 |
 | FR-005 | Anexos | Fotos, relatórios e GLBs têm proprietário, hash, tamanho, MIME validado, revisão e origem. | SPEC-010 | INV-01 |
 | FR-006 | Identificação visual | Sugerir marca/modelo/cor com origem; motor e ano exato não são inferidos como confirmados. Campos manuais preservados. | SPEC-002 | INV-05 |
@@ -29,7 +41,7 @@ Recepção registra entrada e contato; inspetor revisa avarias; mecânico regist
 | FR-017 | Execução | Começar/terminar são comandos autenticados e idempotentes; instantes do servidor e do dispositivo têm papéis distintos. | SPEC-007 | INV-04 |
 | FR-018 | Validação | Concluir trabalho não valida causa. Teste pós-reparo documentado e aceito pelo profissional libera o caso; reprovação preserva pendência. | SPEC-004 | INV-06 |
 | FR-019 | Recebimentos | Ledger em centavos, responsável e referência; parcelas e estornos append-only; sem duplicidade por retry. | SPEC-008 | INV-09 |
-| FR-020 | Entrega | Verificar atomically a mesma revisão de escopo, jobs, casos, avarias e saldo; gerar snapshot imutável e retirar do pátio. | SPEC-009 | INV-08 |
+| FR-020 | Entrega | Verificar atomicamente a mesma revisão de escopo, jobs, casos, avarias e saldo; gerar snapshot imutável. **Nenhuma OS encerra sem entrega** (Q4): o ciclo é `open → delivered`, com `cancelled` apenas pelo caminho de FR-003a. A liberação exige usuário diferente de quem confirmou o reparo. **O veículo só é retirado do pátio quando todas as OS da visita estiverem entregues** — a saída física é da visita, não da OS. | SPEC-009 | INV-08 |
 | FR-021 | Visão e histórico | Todos os menus compartilham tenant/OS/veículo selecionados; projeções indicam frescor e não autorizam entrega por cache. | SPEC-010 | INV-10 |
 | FR-022 | Sincronização e migração | Importar JSON e anexos com relatório de conflitos; múltiplos dispositivos usam versões/ETags e retomada segura. | SPEC-010 | INV-10 |
 | FR-023 | IA e conhecimento | Executar fluxos limitados, com origem, avaliações, abstenção, orçamento de tokens e revisão humana. | SPEC-012 | INV-05 |

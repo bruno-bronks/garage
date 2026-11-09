@@ -22,7 +22,20 @@
 
 ## Persistência e atomicidade
 
-PostgreSQL com constraints de tenant, unique de número de OS, chaves compostas ou política equivalente, integridade referencial e funções/transações para comandos. RLS é defesa adicional, não substitui autorização da aplicação. Contexto de tenant é definido por conexão/transação; não vaza em pool entre requisições.
+**Revisado em 09/11/2026 (OB-19 e OB-20 de `adr/ADR-013`).** O texto original especificava PostgreSQL com RLS. A resposta a Q5 foi orçamento zero, e `adr/ADR-013` decidiu Cloudflare D1. O que se mantém e o que muda:
+
+**Mantido:** constraints de tenant, `UNIQUE (conta_id, numero)` para o número da OS, chaves compostas, integridade referencial e atomicidade dos comandos. Tudo isso existe em SQLite e a garantia de INV-02 não é afetada.
+
+**Perdido, conscientemente, em troca de custo zero:** **RLS não existe no D1 e não há equivalente.** O isolamento entre contas passa a depender inteiramente da aplicação — um erro de consulta vaza dados entre oficinas, sem segunda camada para conter. Controles compensatórios obrigatórios, todos testáveis:
+
+- SQL somente dentro de um módulo de repositório; nenhum `prepare` fora dele (OB-21).
+- `conta_id NOT NULL` em toda tabela de negócio; tenant é parâmetro obrigatório de toda função, resolvido no servidor e nunca recebido do cliente.
+- Todo índice de busca começa por `conta_id`.
+- **Os testes adversariais F01-T01 e F01-T02 são bloqueantes de G07 (OB-22).** Sem RLS, eles não são a verificação da segurança: são a segurança.
+
+**Restrição de motor:** D1 não tem transação interativa, apenas `batch()` atômico. A alocação do número da OS usa `UPDATE contador … RETURNING` + `INSERT` no mesmo batch, com a constraint `UNIQUE` como garantia real e repetição em caso de colisão — o contador é otimização, a constraint é a prova (OB-24).
+
+**Gatilho de reabertura:** havendo orçamento, mais de uma conta com dados reais de clientes, estouro dos limites da faixa gratuita ou incidente de vazamento entre contas, `adr/ADR-013` volta à mesa e PostgreSQL com RLS é o destino natural. Na escala atual, migrar depois custa quase nada.
 
 Entrega bloqueia a revisão da OS e confere todos os estados relevantes. O mesmo lock/controle de versão é respeitado por alteração de orçamento, criação de caso/job/avaria e lançamento de ledger; senão uma corrida poderia criar pendência depois da conferência. Definir lock order e retry limitado para deadlock/serialization failure. Não prometer atomicidade sobre projeções assíncronas.
 

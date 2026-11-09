@@ -1,5 +1,7 @@
 # Manifesto documental
 
+> **Nota de 09/11/2026.** Estes hashes são da **distribuição original** e foram conferidos: 66/66 íntegros. A partir desta data o projeto passou a ser versionado em git, e `01_REQUISITOS.md`, `07_OPENAPI_ASYNCAPI.md`, `20_DADOS_E_SINCRONIZACAO.md` e `adr/ADR-002` **foram revisados** por decisões registradas em `38` e nas ADRs 012 e 013 — seus hashes aqui não batem mais, por alteração deliberada e rastreável, não por falha de transporte. O histórico git é a referência de integridade a partir daqui. Ver também A-05 em `37`: o `README.md` presente é o do pacote documental, não o do código.
+
 Revisão 1.0 — 09/11/2026. Baseline `2b01de05447e235c7e5505eee697c47f62adc825`.
 
 67 arquivos Markdown. Não inclui código, dependências, credenciais, fotos ou GLBs. Nenhuma aplicação foi publicada nesta etapa.
