@@ -10,11 +10,25 @@ Leia `README.md`, `00_ESTADO_ATUAL_E_AUDITORIA.md`, `MASTER_SPEC.md`, documentos
 
 A sequência mandatória é: REQUISITOS → SDD → Z → ARQUITETURA → C4 → PATTERNS → OPENAPI/ASYNCAPI → MICROSSERVIÇOS → TDD → SAST/SBOM → QUALITY GATES → CI/CD → DAST → GITOPS → CLOUD/KUBERNETES → OTEL → OBSERVABILIDADE → FEEDBACK → MELHORIA.
 
+**Recorte em vigor desde 09/11/2026:** `39_RECORTE_DE_ESCOPO_ORCAMENTO_ZERO.md` define, etapa a etapa, o que vale agora, o que vale em forma reduzida e o que fica adiado com critério de reabertura — por causa da resposta a Q5, orçamento zero. Notação Z, AsyncAPI, microsserviços, DAST, GitOps e OpenTelemetry estão **adiados**; Kubernetes está **fora**. Isso não revoga a sequência: cada adiamento tem gatilho escrito para voltar.
+
 ## Antes de implementar qualquer fatia
 
 Entregue um relatório com: commit lido; arquivos examinados; fatos comprovados; divergências; requisitos afetados; invariantes; contratos; alternativas e ADR; cenários de teste; riscos; custo operacional previsto; plano de migração/rollback. Marque desconhecidos como desconhecidos. Não declare gates aprovados por inferência ou por ter gerado um documento.
 
-Os gates 1–8 da fatia precisam ter evidência revisada e aprovação registrada antes do ciclo TDD permitir implementação dessa fatia. Dúvidas que alteram segurança, compatibilidade OEM, dinheiro, privacidade ou autoridade de diagnóstico são bloqueantes. Escolhas internas reversíveis seguem os ADRs e não exigem perguntas repetidas.
+**Revisado em 09/11/2026, por decisão do responsável, conforme a seção 3 de `39_RECORTE_DE_ESCOPO_ORCAMENTO_ZERO.md`.** Os oito gates por fatia foram substituídos por **três portões**. O motivo não é pressa: este documento mesmo afirma que *"revisão não conta como prova física ou independência humana"*, e neste projeto a mesma pessoa ocupa todos os papéis — oito aprovações assinadas por ela produzem oito registros, não independência.
+
+| Portão | Exige, com evidência verificável |
+|---|---|
+| **P1 — Decisão** | Requisito identificado; ADR quando houver escolha de arquitetura; contrato escrito e estruturalmente validado; perguntas bloqueantes respondidas |
+| **P2 — Prova** | Testes escritos **antes** da implementação, incluindo os adversariais de isolamento entre contas; implementação; suíte verde com contagem registrada |
+| **P3 — Operação** | Implantado atrás de feature flag; auditoria gravando; rollback ensaiado |
+
+O que **não** foi afrouxado, e continua valendo integralmente: evidência é obrigatória e recuperável; `not_run` nunca vira `passed` por inferência; nada é declarado aprovado por ter gerado documento; e o relatório acima continua exigido antes de cada fatia.
+
+Dúvidas que alteram segurança, compatibilidade OEM, dinheiro, privacidade ou autoridade de diagnóstico são bloqueantes. Escolhas internas reversíveis seguem os ADRs e não exigem perguntas repetidas.
+
+**Sem RLS (`adr/ADR-013`), os testes adversariais de isolamento entre contas não são verificação da segurança: são a segurança.** P2 não fecha sem eles.
 
 ## Regras técnicas
 
