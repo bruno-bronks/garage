@@ -139,7 +139,20 @@ Em `lib/olp-vault.mjs`, `olpIdentity(request)` devolve o valor cru de `oai-authe
 
 Não há validação de assinatura, issuer, audience ou expiração. Não há verificação de que o cabeçalho tenha sido posto pelo ingress e não pelo cliente. As defesas presentes — checagem de `origin`, cabeçalho `X-Garage-Intent: configure-olp`, `Content-Type`, limite de 2048 bytes no corpo, regex na chave — protegem contra CSRF e contra entrada malformada, não contra forja de identidade.
 
-Consequência: se qualquer caminho permitir ao cliente controlar `oai-authenticated-user-id`, a troca do cabeçalho é suficiente para ler e sobrescrever a chave de API de outro usuário. O AAD não é obstáculo: ele é derivado do mesmo valor forjado.
+Consequência, delimitada: se qualquer caminho permitir ao cliente controlar `oai-authenticated-user-id`, a troca do cabeçalho faz o servidor agir como o usuário daquele id. O AAD não é obstáculo — é derivado do mesmo valor forjado.
+
+**O que a forja NÃO permite.** A chave em claro não sai pela API. `olpVaultRequest` em `GET` devolve apenas `{saved, updatedAt, environmentConfigured, storage, authenticated}`, nunca o segredo. `resolveOlpKey` entrega a chave só para dentro de `lib/olp-api.mjs`, que a usa como cabeçalho `x-api-key` na chamada ao fornecedor e ainda **redige a resposta** antes de devolvê-la, com `JSON.stringify(result).split(key).join('[redigido]')`, caso o fornecedor ecoe a chave. Essa é uma defesa deliberada e bem-feita, e ela se mantém mesmo sob identidade forjada.
+
+**O que a forja permite.** Quatro ações sobre a conta de outro usuário:
+
+| Caminho | Efeito |
+|---|---|
+| `POST /api/technical/query` | consultas ao fornecedor **debitadas na cota e no contrato da vítima** |
+| `PUT /api/integrations/olp` | sobrescreve a chave da vítima |
+| `DELETE /api/integrations/olp` | apaga a chave da vítima; a resposta avisa que ela não foi revogada no fornecedor |
+| `GET /api/integrations/olp` | revela se a vítima tem chave e quando a atualizou |
+
+Ou seja: representação, consumo financeiro e destruição — não exfiltração do segredo. A severidade continua alta porque gasta dinheiro de terceiro e derruba a integração dele, mas o dano é reversível (recadastrar a chave) e o segredo permanece confinado ao servidor.
 
 `AUD-10` descreve isto como "identidade do cofre dependente de cabeçalhos da hospedagem". A formulação é correta mas subdimensiona: o cabeçalho não é só o gate de autenticação, é a **fronteira de isolamento entre segredos de usuários distintos**. Isto eleva a prioridade de Q1 e torna a remoção de cabeçalhos no ingress, exigida por `23_SEGURANCA_PRIVACIDADE.md`, um pré-requisito de qualquer implantação própria, não um item da fatia F-01.
 
@@ -267,7 +280,7 @@ Q1, Q2, Q3 e Q4 de `36` permanecem abertas e bloqueantes. D-12 e D-10 acrescenta
 |---|---|---|---|
 | R-19 | O diretório não era repositório git: nenhuma alteração era reversível | alta | **MITIGADO** em 09/11/2026: `git init`, `core.autocrlf=false` e `.gitattributes` com `* -text`, de modo que um clone preserva os bytes e os hashes de `32` continuam conferíveis. A rastreabilidade até o commit auditado `2b01de05…` **permanece perdida** e não é recuperável daqui |
 | R-22 | O repositório `github.com/bruno-bronks/garage` é **público**: o push publica o acervo e os documentos para qualquer pessoa | alta | Os 14 GLBs foram **excluídos** do primeiro push (ver seção 9). A publicação de D-10 é tratada abaixo |
-| R-23 | `37` descreve D-10 em detalhe — identidade forjável por cabeçalho num cofre de chaves de API — e vai para um repositório público antes de a exposição ser ensaiada ou corrigida | alta | Decisão do responsável. Registrado aqui para que a escolha seja consciente: se o ensaio do passo 3 da seção 10 mostrar que a hospedagem **não** sobrescreve o cabeçalho, o documento publicado descreve uma falha explorável de um sistema em operação |
+| R-23 | `37` descreve D-10 em detalhe — identidade forjável por cabeçalho — e está num repositório público antes de a exposição ser ensaiada ou corrigida | média | Decisão do responsável. Registrado para que a escolha seja consciente: se o ensaio do passo 3 da seção 10 mostrar que a hospedagem **não** sobrescreve o cabeçalho, o documento publicado descreve uma falha explorável de um sistema em operação. Severidade revista de alta para média depois da delimitação de D-10: o que está publicado não é caminho para extrair segredo, e sim para gastar cota e apagar integração alheia |
 | R-20 | Colisão de `README.md` entre pacote documental e código (A-05); qualquer reextração a repete | média | Decidir o destino do pacote documental (subpasta `docs/engenharia/`, por exemplo) antes da próxima entrega |
 | R-21 | `node --test tests/` sem glob reporta falha com exit code 0 | média | Fixar `node --test tests/*.test.mjs` em `12_CI_CD.md` e exigir conferência da contagem, não só do exit code |
 
