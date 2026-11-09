@@ -15,7 +15,10 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
-const MIGRACAO = fileURLToPath(new URL('../../drizzle/0001_core_f01.sql', import.meta.url));
+const MIGRACOES = [
+  '../../drizzle/0001_core_f01.sql',
+  '../../drizzle/0002_idempotencia.sql',
+].map(rel => fileURLToPath(new URL(rel, import.meta.url)));
 
 /** Resultado no formato que o repositório espera, imitando o D1. */
 function envolver(stmt, sql, args) {
@@ -44,7 +47,7 @@ function envolver(stmt, sql, args) {
 export function criarBancoDeTeste() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON;');
-  sqlite.exec(readFileSync(MIGRACAO, 'utf8'));
+  for (const arquivo of MIGRACOES) sqlite.exec(readFileSync(arquivo, 'utf8'));
 
   const db = {
     prepare(sql) {
