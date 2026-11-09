@@ -1,0 +1,31 @@
+import bpy
+from mathutils import Vector,Matrix
+from pathlib import Path
+import sys
+root=Path(__file__).resolve().parent
+p=root/'public/assets'
+source=Path(sys.argv[sys.argv.index('--')+1]) if '--' in sys.argv else root/'2011_volkswagen_polo_gti.glb'
+bpy.ops.object.select_all(action='SELECT');bpy.ops.object.delete(use_global=False)
+bpy.ops.import_scene.gltf(filepath=str(source))
+meshes=[o for o in bpy.context.scene.objects if o.type=='MESH']; pts=[o.matrix_world@Vector(c) for o in meshes for c in o.bound_box]
+lo=Vector([min(p[i] for p in pts) for i in range(3)]);hi=Vector([max(p[i] for p in pts) for i in range(3)]);size=hi-lo;factor=4.8/max(size);offset=Vector((-(hi.x+lo.x)/2,-(hi.y+lo.y)/2,-lo.z))
+for o in meshes:
+ world=o.matrix_world.copy();o.parent=None;o.matrix_world=Matrix.Identity(4)
+ for v in o.data.vertices:v.co=(world@v.co+offset)*factor
+ o.data.update();o.select_set(True)
+for o in list(bpy.context.scene.objects):
+ if o.type!='MESH':bpy.data.objects.remove(o,do_unlink=True)
+for mat in bpy.data.materials:
+ if mat.name=='CarPaint' and mat.use_nodes:
+  bs=mat.node_tree.nodes.get('Principled BSDF')
+  if bs:bs.inputs['Metallic'].default_value=.6;bs.inputs['Roughness'].default_value=.26;bs.inputs['Coat Weight'].default_value=.7;bs.inputs['Coat Roughness'].default_value=.18
+bpy.ops.export_scene.gltf(filepath=str(p/'polo-gti-2011.glb'),export_format='GLB',use_selection=True)
+# Same studio composition as the existing BYD static preview.
+bpy.ops.mesh.primitive_cylinder_add(vertices=100,radius=3.7,depth=.08,location=(0,0,-.09))
+m=bpy.data.materials.new('Platform');m.use_nodes=True;bs=m.node_tree.nodes.get('Principled BSDF');bs.inputs['Base Color'].default_value=(.018,.027,.042,1);bs.inputs['Metallic'].default_value=.3;bs.inputs['Roughness'].default_value=.43;bpy.context.object.data.materials.append(m)
+bpy.ops.mesh.primitive_torus_add(major_radius=3.65,minor_radius=.009,major_segments=100,minor_segments=6,location=(0,0,-.042));m=bpy.data.materials.new('Ring');m.use_nodes=True;bs=m.node_tree.nodes.get('Principled BSDF');bs.inputs['Base Color'].default_value=(.2,.38,.6,1);bs.inputs['Emission Color'].default_value=(.15,.29,.48,1);bs.inputs['Emission Strength'].default_value=1;bpy.context.object.data.materials.append(m)
+def area(loc,power,size,color):
+ bpy.ops.object.light_add(type='AREA',location=loc);o=bpy.context.object;o.data.energy=power;o.data.shape='RECTANGLE';o.data.size=size;o.data.size_y=size*.5;o.data.color=color;o.rotation_euler=(Vector((0,0,.6))-o.location).to_track_quat('-Z','Y').to_euler()
+area((3,-4,7),1000,5,(.82,.9,1));area((-4,-1,4),850,5,(.5,.66,1));area((1,4,5),1350,5,(1,.81,.65));area((0,0,7),650,4,(1,1,1))
+bpy.ops.object.camera_add(location=(7.2,-8.5,4.5));cam=bpy.context.object;cam.rotation_euler=(Vector((0,0,.5))-cam.location).to_track_quat('-Z','Y').to_euler();cam.data.lens=45;bpy.context.scene.camera=cam
+sc=bpy.context.scene;sc.render.engine='CYCLES';sc.cycles.device='CPU';sc.cycles.samples=48;sc.cycles.use_denoising=False;sc.world.color=(.15,.18,.23);sc.render.resolution_x=1000;sc.render.resolution_y=700;sc.render.resolution_percentage=100;sc.render.film_transparent=True;sc.render.image_settings.file_format='PNG';sc.render.filepath=str(p/'polo-fallback.png');bpy.ops.render.render(write_still=True)

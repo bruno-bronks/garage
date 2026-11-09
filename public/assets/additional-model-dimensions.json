@@ -1,0 +1,16 @@
+{
+  "versa-2015": {
+    "width": 2.1175,
+    "height": 1.7554,
+    "length": 4.8,
+    "meshes": 302,
+    "source": "2015_nissan_versa_sedan_1.6.glb"
+  },
+  "peugeot-206-2000": {
+    "width": 2.306,
+    "height": 2.0606,
+    "length": 4.8,
+    "meshes": 44,
+    "source": "2000_peugeot_206.glb"
+  }
+}

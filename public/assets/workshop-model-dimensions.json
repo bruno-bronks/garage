@@ -1,0 +1,30 @@
+{
+  "accent-2013": {
+    "width": 2.1942,
+    "height": 1.737,
+    "length": 4.8,
+    "meshes": 64,
+    "source": "2013_hyundai_accent.glb"
+  },
+  "chevrolet-onix": {
+    "width": 2.1979,
+    "height": 1.8198,
+    "length": 4.8,
+    "meshes": 126,
+    "source": "chevrolet_onix.glb"
+  },
+  "fit-sport-2009": {
+    "width": 2.3744,
+    "height": 1.9571,
+    "length": 4.8,
+    "meshes": 146,
+    "source": "2009_honda_fit_sport.glb"
+  },
+  "cobalt-ltz-2014": {
+    "width": 2.0655,
+    "height": 1.6496,
+    "length": 4.8,
+    "meshes": 150,
+    "source": "chevrolet_cobalt_ltz_2014.glb"
+  }
+}

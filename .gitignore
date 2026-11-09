@@ -1,0 +1,20 @@
+*.tgz
+node_modules/
+*.blend
+*.blend1
+
+dist/
+.sites-runtime/
+.wrangler/
+.dev.vars*
+.env*
+!.env.example
+
+# Artefatos locais
+__pycache__/
+*.pyc
+
+# Acervo 3D: licenca PENDENTE de auditoria por asset (34_ASSETS_E_LICENCAS.md).
+# O repositorio e publico; publicar os GLBs seria redistribuicao antes da auditoria.
+# Para incluir depois: remover estas duas linhas e `git add -f public/assets/*.glb`.
+public/assets/*.glb

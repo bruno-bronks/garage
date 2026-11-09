@@ -1,0 +1,30 @@
+{
+  "jetta-2024": {
+    "width": 2.0921,
+    "height": 1.4901,
+    "length": 4.8,
+    "meshes": 139,
+    "source": "2024_volkswagen_jetta.glb"
+  },
+  "evoque-2011": {
+    "width": 2.3343,
+    "height": 1.7511,
+    "length": 4.8,
+    "meshes": 55,
+    "source": "2011_land_rover_range_rover_evoque.glb"
+  },
+  "saveiro-2022": {
+    "width": 2.0265,
+    "height": 1.7974,
+    "length": 4.8,
+    "meshes": 100,
+    "source": "2022_volkswagen_saveiro_1.6_robust.glb"
+  },
+  "bmw-x5-2019": {
+    "width": 2.1861,
+    "height": 1.7352,
+    "length": 4.8,
+    "meshes": 47,
+    "source": "2019_bmw_x5_xdrive30d.glb"
+  }
+}
