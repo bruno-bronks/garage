@@ -7,6 +7,12 @@
 > - **D-04** — `WorkOrderView` passou a sustentar a tela de recepção: `number`, `type`, `visitId`, `branchId`, `clientId`, `complaint`, `keysReceived`, `belongings` e, separados conforme AUD-04, `reportedReceivedAt` (declarado pelo operador) e `serverReceivedAt` (autenticado pelo servidor, origem do ano do número).
 > - **`cancelled`** — acrescentado ao enum de `status`, com `cancellationReason` obrigatório nesse estado. Cancelar não é entregar (FR-003a).
 >
+> **Revisado em 10/11/2026.** Duas rotas acrescentadas e uma correção que veio do uso real:
+>
+> - `POST /v1/visits/{visitId}/work-orders` e `POST /v1/visits/{visitId}/close`. As funções `acrescentarOS` e `encerrarVisitaSePronta` existiam no repositório e eram testadas lá, mas **não tinham caminho HTTP** — descoberto tentando criar a segunda OS pelo navegador. Função sem rota é função que o sistema não tem. O contrato passou de 15 para 17 operações.
+> - `CreateWorkOrder` não declarava `plate` nem `type`, e tem `additionalProperties: false`: o contrato recusava exatamente o corpo que a implementação exige. Ambos acrescentados como obrigatórios.
+> - `closeVisitIfReady` **não** exige `Idempotency-Key`: encerrar uma visita já encerrada devolve a mesma resposta e não grava nada. A chave continua obrigatória nas rotas que criam recurso.
+>
 > Alterações decorrentes de `adr/ADR-012`: o número segue `^(OFI|PIN)[0-9]{4}[0-9]{5}$` e toda OS pertence a uma visita. **Não validado normativamente**: parse e resolução de `$ref` passam (84 refs no OpenAPI, 15 no AsyncAPI, zero quebrados), mas `openapi-spec-validator` e o schema oficial do AsyncAPI seguem `not_run`.
 
 PROPOSTO, revisão de contrato 0.1.0. Os blocos YAML são contratos de desenho do núcleo, não endpoints novos existentes. G07 exige validação normativa, exemplos, lint, compatibilidade de SDK/parser e revisão dos consumidores. Nesta entrega, sintaxe, referências internas e schemas foram preparados para verificação local; o relatório final informa exatamente o que foi executado.
@@ -406,6 +412,57 @@ paths:
         '403': *id003
         '429': *id008
         '503': *id009
+  /v1/visits/{visitId}/work-orders:
+    post:
+      operationId: addWorkOrderToVisit
+      description: Segunda OS da mesma visita, do outro tipo (ADR-012). O veiculo
+        entrou uma vez; o escopo do outro tipo nao abre visita nova.
+      parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/VisitId'
+      - $ref: '#/components/parameters/Idempotency'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddWorkOrderToVisit'
+      responses:
+        '201':
+          description: Segunda OS criada na visita
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrderView'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '429': *id008
+        '503': *id009
+  /v1/visits/{visitId}/close:
+    post:
+      operationId: closeVisitIfReady
+      description: Encerra a visita se nenhuma OS dela continuar aberta (OB-12).
+        Idempotente por construcao, por isso nao exige Idempotency-Key. Enquanto
+        houver OS aberta responde 200 com closed=false, nao erro.
+      parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/VisitId'
+      responses:
+        '200':
+          description: Situacao da visita apos a tentativa de encerramento
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitCloseResult'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '429': *id008
+        '503': *id009
   /v1/imports/dry-runs:
     post:
       operationId: createImportDryRun
@@ -492,6 +549,11 @@ components:
         pattern: ^"[0-9]+"$
     OrderId:
       name: orderId
+      in: path
+      required: true
+      schema: *id010
+    VisitId:
+      name: visitId
       in: path
       required: true
       schema: *id010
@@ -617,6 +679,17 @@ components:
         reportedReceivedAt:
           type: string
           format: date-time
+        plate:
+          description: Placa do veiculo que entra. Uma placa so tem uma visita ativa por conta (FR-003).
+          type: string
+          minLength: 1
+          maxLength: 16
+        type:
+          description: Tipo da primeira OS da visita. Fixado na criacao.
+          type: string
+          enum:
+          - OFI
+          - PIN
         complaint: *id011
         keysReceived:
           type: integer
@@ -626,6 +699,8 @@ components:
       required:
       - clientId
       - vehicleId
+      - plate
+      - type
       - reportedReceivedAt
       - complaint
       - keysReceived
@@ -1504,6 +1579,42 @@ components:
       - counts
       - conflicts
       - etag
+    AddWorkOrderToVisit:
+      type: object
+      additionalProperties: false
+      properties:
+        type:
+          description: Tipo da OS acrescentada. Precisa diferir do tipo ja presente na visita.
+          type: string
+          enum:
+          - OFI
+          - PIN
+        complaint: *id011
+        keysReceived:
+          type: integer
+          minimum: 0
+          maximum: 10
+        belongings: *id011
+      required:
+      - type
+      - complaint
+      - keysReceived
+    VisitCloseResult:
+      type: object
+      additionalProperties: false
+      properties:
+        visitId: *id010
+        closed:
+          description: Verdadeiro quando a visita esta encerrada, inclusive se ja estava.
+          type: boolean
+        openOrders:
+          description: Quantas OS ainda abertas seguram o veiculo no patio.
+          type: integer
+          minimum: 0
+      required:
+      - visitId
+      - closed
+      - openOrders
 ```
 
 ## Eventos e operação

@@ -353,3 +353,151 @@ test('R-09 toda resposta tem no-store e nosniff', async () => {
     fechar();
   }
 });
+
+// --- Rotas que faltavam: a segunda OS da visita e o encerramento dela.
+//
+// `acrescentarOS` e `encerrarVisitaSePronta` existiam no repositório e eram
+// testadas lá, mas não tinham caminho HTTP — descoberto em uso real, tentando
+// criar a segunda OS pelo navegador. Função testada sem rota é função que o
+// sistema não tem.
+
+const abrirVisita = async (roteador, contas, over = {}) => {
+  const r = await pedir(roteador, '/v1/work-orders', {
+    metodo: 'POST', tenant: contas.A.contaId, chave: 'abrir-'.padEnd(20, '0'),
+    corpo: criacao(contas.A, over),
+  });
+  assert.equal(r.status, 201, await r.clone().text());
+  return r.json();
+};
+
+const corpoPin = {
+  type: 'PIN', complaint: 'Retoque no para-choque dianteiro', keysReceived: 1,
+};
+
+test('R-11 segunda OS da visita entra pela rota, do outro tipo', async () => {
+  // ADR-012: uma visita comporta até duas OS, uma de cada tipo. É a regra que
+  // separa "o carro está na oficina" de "quantos serviços ele tem".
+  const {roteador, contas, fechar} = montar();
+  try {
+    const os1 = await abrirVisita(roteador, contas);
+    const r = await pedir(roteador, `/v1/visits/${os1.visitId}/work-orders`, {
+      metodo: 'POST', tenant: contas.A.contaId, chave: 'pin-'.padEnd(20, '1'),
+      corpo: corpoPin,
+    });
+    assert.equal(r.status, 201, await r.clone().text());
+    const os2 = await r.json();
+    assert.equal(os2.type, 'PIN');
+    assert.equal(os2.visitId, os1.visitId);
+    assert.match(os2.number, /^PIN\d{9}$/);
+    assert.notEqual(os2.id, os1.id);
+  } finally {
+    fechar();
+  }
+});
+
+test('R-12 OS repetida do mesmo tipo na visita é 409 de domínio, sem schema no corpo', async () => {
+  const {roteador, contas, fechar} = montar();
+  try {
+    const os1 = await abrirVisita(roteador, contas);
+    const r = await pedir(roteador, `/v1/visits/${os1.visitId}/work-orders`, {
+      metodo: 'POST', tenant: contas.A.contaId, chave: 'ofi2-'.padEnd(20, '1'),
+      corpo: {type: 'OFI', complaint: 'Outra coisa qualquer', keysReceived: 1},
+    });
+    assert.equal(r.status, 409);
+    const texto = await r.text();
+    assert.match(texto, /ORDER_TYPE_ALREADY_IN_VISIT/);
+    for (const vazamento of ['ordem_servico.', 'visita_id', 'SQLITE', 'D1_ERROR', 'UNIQUE constraint', 'ux_']) {
+      assert.ok(!texto.includes(vazamento), `vazou "${vazamento}": ${texto}`);
+    }
+  } finally {
+    fechar();
+  }
+});
+
+test('R-13 visita de outra conta não aceita OS: 404, igual a inexistente', async () => {
+  const {roteador, contas, fechar} = montar();
+  try {
+    const os1 = await abrirVisita(roteador, contas);
+    // user-A pedindo na conta-B, onde não tem membership: 403 antes de tudo.
+    const alheio = await pedir(roteador, `/v1/visits/${os1.visitId}/work-orders`, {
+      metodo: 'POST', tenant: contas.B.contaId, chave: 'alheio-'.padEnd(20, '1'),
+      corpo: corpoPin,
+    });
+    assert.equal(alheio.status, 403);
+
+    const inexistente = await pedir(roteador, '/v1/visits/nao-existe/work-orders', {
+      metodo: 'POST', tenant: contas.A.contaId, chave: 'fantasma-'.padEnd(20, '1'),
+      corpo: corpoPin,
+    });
+    assert.equal(inexistente.status, 404);
+  } finally {
+    fechar();
+  }
+});
+
+test('R-14 encerrar visita com OS aberta não encerra, e diz quantas seguram', async () => {
+  // OB-12: a saída é da VISITA, não da OS. Uma OS aberta segura o veículo.
+  const {roteador, contas, fechar} = montar();
+  try {
+    const os1 = await abrirVisita(roteador, contas);
+    const r = await pedir(roteador, `/v1/visits/${os1.visitId}/close`, {
+      metodo: 'POST', tenant: contas.A.contaId,
+    });
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), {visitId: os1.visitId, closed: false, openOrders: 1});
+  } finally {
+    fechar();
+  }
+});
+
+test('R-15 entregue tudo, a visita encerra e a placa volta a aceitar visita nova', async () => {
+  const {roteador, contas, fechar} = montar();
+  try {
+    const os1 = await abrirVisita(roteador, contas);
+
+    const comandar = (command, etag) => pedir(roteador, `/v1/work-orders/${os1.id}/commands`, {
+      metodo: 'POST', tenant: contas.A.contaId, ifMatch: etag,
+      chave: `${command}-`.padEnd(20, '9'), corpo: {command},
+    });
+    const confirmada = await comandar('ConfirmRepair', os1.etag);
+    assert.equal(confirmada.status, 200, await confirmada.clone().text());
+    const entregue = await comandar('DeliverOrder', (await confirmada.json()).etag);
+    assert.equal(entregue.status, 200, await entregue.clone().text());
+
+    const fechamento = await pedir(roteador, `/v1/visits/${os1.visitId}/close`, {
+      metodo: 'POST', tenant: contas.A.contaId,
+    });
+    assert.deepEqual(await fechamento.json(), {visitId: os1.visitId, closed: true, openOrders: 0});
+
+    // A consequência que importa para quem está na recepção: com a visita
+    // encerrada, a mesma placa pode entrar de novo. Era exatamente o 409 de
+    // ux_visita_ativa_placa que travava o fluxo antes desta rota existir.
+    const nova = await pedir(roteador, '/v1/work-orders', {
+      metodo: 'POST', tenant: contas.A.contaId, chave: 'segunda-'.padEnd(20, '0'),
+      corpo: criacao(contas.A, {complaint: 'Voltou com o mesmo ruído'}),
+    });
+    assert.equal(nova.status, 201, await nova.clone().text());
+    assert.notEqual((await nova.json()).visitId, os1.visitId);
+  } finally {
+    fechar();
+  }
+});
+
+test('R-16 encerrar duas vezes é inofensivo; sem tenant é 400', async () => {
+  const {roteador, contas, fechar} = montar();
+  try {
+    const os1 = await abrirVisita(roteador, contas);
+    const uma = await pedir(roteador, `/v1/visits/${os1.visitId}/close`, {
+      metodo: 'POST', tenant: contas.A.contaId,
+    });
+    const outra = await pedir(roteador, `/v1/visits/${os1.visitId}/close`, {
+      metodo: 'POST', tenant: contas.A.contaId,
+    });
+    assert.deepEqual(await uma.json(), await outra.json());
+
+    const semTenant = await pedir(roteador, `/v1/visits/${os1.visitId}/close`, {metodo: 'POST'});
+    assert.equal(semTenant.status, 400);
+  } finally {
+    fechar();
+  }
+});
