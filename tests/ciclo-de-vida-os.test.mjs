@@ -223,7 +223,7 @@ test('L-08 cancelar depois de confirmado é recusado', async () => {
 });
 
 test('OB-18 número de OS cancelada não é reaproveitado', async () => {
-  const {repo, sqlite, contas, fechar} = montar();
+  const {repo, contas, fechar} = montar();
   try {
     const os = await repo.abrirVisitaComOS(entrada(contas.A));
     assert.equal(os.numero, 'OFI202600001');

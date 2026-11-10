@@ -165,8 +165,6 @@ test('F01-T07 mesma chave com corpo diferente é 409 e NÃO grava nada', async (
 });
 
 test('R-04 a chave de idempotência é por conta: a mesma string não vaza entre contas', async () => {
-  const {roteador, fechar} = montar({identidade: null});
-  fechar();
   const {db, sqlite, fechar: f2} = criarBancoDeTeste();
   try {
     const contas = semearDuasContas(sqlite, AGORA);

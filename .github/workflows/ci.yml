@@ -126,12 +126,12 @@ jobs:
           fi
           echo "nenhum .env versionado"
 
-  # Lint e typecheck exigem `npm ci` (~500 MB) e dependem de vinext beta e do
-  # plugin Cloudflare. NÃO foi possível verificar localmente que a instalação
-  # completa funciona nesta máquina, então este job fica separado dos demais:
-  # se quebrar, quebra sozinho e não esconde o resultado da suíte.
+  # Verificado localmente em 10/11/2026: `npm run lint` sai 0 (19 avisos
+  # pré-existentes, nenhum erro) e `npx tsc --noEmit` sai 0. Continua num job
+  # separado porque é o único que depende de `npm ci` (~500 MB): se a
+  # instalação quebrar, quebra sozinha, sem esconder o resultado da suíte.
   lint:
-    name: Lint e typecheck (não verificado localmente)
+    name: Lint e typecheck
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
