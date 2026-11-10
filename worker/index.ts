@@ -3,6 +3,7 @@ import { criarRepositorio } from "../lib/core/repositorio.mjs";
 import { criarRoteadorCore } from "../lib/core/rotas.mjs";
 import { criarResolvedorDeIdentidade } from "../lib/core/identidade.mjs";
 import { criarLeitorDeSessao } from "../lib/core/sessao.mjs";
+import { criarRotasDeAutenticacao, trocarCodigoNoProvedor } from "../lib/core/oidc.mjs";
 import { olpRequest } from "../lib/olp-api.mjs";
 import { oemRequest } from "../lib/oem-api.mjs";
 import { mechanicalRequest } from "../lib/mechanical-agents.mjs";
@@ -12,7 +13,7 @@ import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 
 const worker = {
-  fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
+  async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
     // Nucleo transacional da fatia F-01, atras de feature flag (24, etapa 8).
     // Desligado por omissao: enquanto nao houver identidade real (ADR-011), o
     // roteador responde 401 a tudo, o que e o comportamento correto e nao um
@@ -26,6 +27,26 @@ const worker = {
         );
       }
       const repo = criarRepositorio(env.DB);
+
+      // Rotas de autenticacao: ISENTAS da checagem de identidade, pelo motivo
+      // obvio de que existem para cria-la. E o perimetro mais sensivel do
+      // sistema; tests/oidc.test.mjs cobre state forjado, id_token de outro
+      // emissor ou audiencia, token expirado e e-mail nao verificado.
+      if (env.OIDC_CLIENT_ID && env.OIDC_CLIENT_SECRET && env.OIDC_REDIRECT_URI) {
+        const auth = criarRotasDeAutenticacao({
+          repo,
+          config: {
+            issuer: env.OIDC_ISSUER || "https://accounts.google.com",
+            clientId: env.OIDC_CLIENT_ID,
+            clientSecret: env.OIDC_CLIENT_SECRET,
+            redirectUri: env.OIDC_REDIRECT_URI,
+          },
+          trocarCodigo: trocarCodigoNoProvedor,
+        });
+        const resposta = await auth(request);
+        if (resposta) return resposta;
+      }
+
       const roteador = criarRoteadorCore({
         repo,
         // Identidade NUNCA sai de cabecalho. Ver lib/core/identidade.mjs.

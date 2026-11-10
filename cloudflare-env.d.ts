@@ -20,5 +20,12 @@ declare namespace Cloudflare {
      * existir um caminho mais fraco em paralelo.
      */
     CORE_SESSAO_ATIVA?: string;
+    /** Emissor OIDC. Padrao: https://accounts.google.com (ADR-011). */
+    OIDC_ISSUER?: string;
+    /** Credenciais do cliente OIDC. Nunca versionadas: ficam em .dev.vars. */
+    OIDC_CLIENT_ID?: string;
+    OIDC_CLIENT_SECRET?: string;
+    /** Precisa bater exatamente com o cadastrado no provedor. */
+    OIDC_REDIRECT_URI?: string;
   }
 }
