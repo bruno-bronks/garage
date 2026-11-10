@@ -18,3 +18,6 @@ __pycache__/
 # O repositorio e publico; publicar os GLBs seria redistribuicao antes da auditoria.
 # Para incluir depois: remover estas duas linhas e `git add -f public/assets/*.glb`.
 public/assets/*.glb
+
+# Grafo de conhecimento gerado localmente (graphify). Reconstruivel; nao versionado.
+graphify-out/
