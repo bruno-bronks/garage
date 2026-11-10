@@ -11,6 +11,9 @@
 >
 > - `POST /v1/visits/{visitId}/work-orders` e `POST /v1/visits/{visitId}/close`. As funções `acrescentarOS` e `encerrarVisitaSePronta` existiam no repositório e eram testadas lá, mas **não tinham caminho HTTP** — descoberto tentando criar a segunda OS pelo navegador. Função sem rota é função que o sistema não tem. O contrato passou de 15 para 17 operações.
 > - `CreateWorkOrder` não declarava `plate` nem `type`, e tem `additionalProperties: false`: o contrato recusava exatamente o corpo que a implementação exige. Ambos acrescentados como obrigatórios.
+> - `/v1/clients` e `/v1/vehicles` saíram do catálogo e viraram implementação (`createClient`, `listClients`, `createVehicle`, `listVehicles`). `updateClient` continua **declarado e não implementado**. Sem essas rotas a tela de recepção não teria como falar com o Core: `abrirVisitaComOS` exige cliente e veículo que já existam, e o formulário atual digita os três de uma vez.
+> - `ClientView` e `VehicleView` **deixaram de exigir `etag`**: nenhum dos dois tem coluna de revisão, e emitir um ETag que não guarda nada seria pior que não emitir. O campo continua descrito, para quando `updateClient` existir com `If-Match` de verdade.
+> - `CreateWorkOrder` e `WorkOrderView` ganharam `receivedBy`, `fuel` e `notes`; `VehicleInput`/`VehicleView`, `modelRefId`. São campos que a tela atual **já grava** — sem eles no núcleo, ligar a tela apagaria dado em uso (migration `0004_recepcao.sql`). `receivedBy` é texto livre e **não** é prova de identidade: o ator autenticado da ação fica em `auditoria.ator_id`.
 > - `closeVisitIfReady` **não** exige `Idempotency-Key`: encerrar uma visita já encerrada devolve a mesma resposta e não grava nada. A chave continua obrigatória nas rotas que criam recurso.
 >
 > Alterações decorrentes de `adr/ADR-012`: o número segue `^(OFI|PIN)[0-9]{4}[0-9]{5}$` e toda OS pertence a uma visita. **Não validado normativamente**: parse e resolução de `$ref` passam (84 refs no OpenAPI, 15 no AsyncAPI, zero quebrados), mas `openapi-spec-validator` e o schema oficial do AsyncAPI seguem `not_run`.
@@ -696,6 +699,23 @@ components:
           minimum: 0
           maximum: 10
         belongings: *id011
+        receivedBy:
+          description: Quem recebeu o veiculo, como declarado na recepcao. Texto
+            livre, NAO prova de identidade — o ator autenticado fica na auditoria.
+          type:
+          - string
+          - 'null'
+          maxLength: 100
+        fuel:
+          type:
+          - string
+          - 'null'
+          maxLength: 20
+        notes:
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
       required:
       - clientId
       - vehicleId
@@ -752,6 +772,21 @@ components:
           minimum: 0
           maximum: 10
         belongings: *id011
+        receivedBy:
+          type:
+          - string
+          - 'null'
+          maxLength: 100
+        fuel:
+          type:
+          - string
+          - 'null'
+          maxLength: 20
+        notes:
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
         reportedReceivedAt:
           description: Instante declarado pelo operador na recepção. Não é prova; pode divergir do ano do número.
           type: string
@@ -1356,12 +1391,13 @@ components:
           - string
           - 'null'
           format: email
-        etag: *id011
+        etag:
+          description: So existe quando o recurso passar a ter revisao. Ver VehicleView.
+          type: string
       required:
       - id
       - name
       - phone
-      - etag
     ClientPage:
       type: object
       additionalProperties: false
@@ -1407,6 +1443,13 @@ components:
           type: integer
           minimum: 0
           maximum: 2000000
+        modelRefId:
+          description: Representacao 3D aproximada, opcional. Nao e identificacao
+            de motor, ano exato nem variante OEM.
+          type:
+          - string
+          - 'null'
+          maxLength: 120
       required:
       - clientId
       - plate
@@ -1437,7 +1480,15 @@ components:
           type: integer
         km:
           type: integer
-        etag: *id011
+        modelRefId:
+          type:
+          - string
+          - 'null'
+          maxLength: 120
+        etag:
+          description: So existe quando o recurso passar a ter revisao. Veiculo e
+            cliente ainda nao tem controle de concorrencia; por isso nao e exigido.
+          type: string
       required:
       - id
       - clientId
@@ -1447,7 +1498,6 @@ components:
       - color
       - year
       - km
-      - etag
     VehiclePage:
       type: object
       additionalProperties: false
