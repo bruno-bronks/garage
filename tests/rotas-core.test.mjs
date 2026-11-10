@@ -300,6 +300,39 @@ test('R-07 listagem traz só a conta do ator e aceita filtro de status', async (
   }
 });
 
+test('R-10 conflito de constraint NÃO vaza nome de tabela nem coluna ao cliente', async () => {
+  // Achado em uso real em 10/11/2026: a resposta trazia
+  // "D1_ERROR: UNIQUE constraint failed: visita.conta_id, visita.placa:
+  // SQLITE_CONSTRAINT" direto para o navegador, desenhando o schema para quem
+  // estivesse olhando. O diagnóstico é do servidor; o cliente recebe domínio.
+  const {roteador, contas, fechar} = montar();
+  try {
+    await pedir(roteador, '/v1/work-orders', {
+      metodo: 'POST', tenant: contas.A.contaId, chave: 'chave-vazamento-001',
+      corpo: criacao(contas.A),
+    });
+    // segunda visita ativa para a mesma placa: barrada por ux_visita_ativa_placa
+    const r = await pedir(roteador, '/v1/work-orders', {
+      metodo: 'POST', tenant: contas.A.contaId, chave: 'chave-vazamento-002',
+      corpo: criacao(contas.A),
+    });
+    assert.equal(r.status, 409);
+
+    const corpo = await r.text();
+    for (const proibido of [
+      'visita.', 'ordem_servico.', 'conta_id', 'SQLITE', 'D1_ERROR',
+      'UNIQUE constraint', 'ux_',
+    ]) {
+      assert.ok(!corpo.includes(proibido), `vazou "${proibido}" ao cliente: ${corpo}`);
+    }
+    const j = JSON.parse(corpo);
+    assert.equal(j.code, 'PLATE_HAS_ACTIVE_VISIT');
+    assert.match(j.error, /placa/i, 'a mensagem não diz ao operador o que houve');
+  } finally {
+    fechar();
+  }
+});
+
 test('R-08 rota desconhecida é 404 e método errado é 405', async () => {
   const {roteador, contas, fechar} = montar();
   try {
