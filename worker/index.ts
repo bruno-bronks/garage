@@ -1,4 +1,7 @@
 import { olpVaultRequest } from "../lib/olp-vault.mjs";
+import { criarRepositorio } from "../lib/core/repositorio.mjs";
+import { criarRoteadorCore } from "../lib/core/rotas.mjs";
+import { criarResolvedorDeIdentidade } from "../lib/core/identidade.mjs";
 import { olpRequest } from "../lib/olp-api.mjs";
 import { oemRequest } from "../lib/oem-api.mjs";
 import { mechanicalRequest } from "../lib/mechanical-agents.mjs";
@@ -9,6 +12,31 @@ import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 
 const worker = {
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
+    // Nucleo transacional da fatia F-01, atras de feature flag (24, etapa 8).
+    // Desligado por omissao: enquanto nao houver identidade real (ADR-011), o
+    // roteador responde 401 a tudo, o que e o comportamento correto e nao um
+    // defeito. A escrita local do frontend legado so e desabilitada quando
+    // esta flag ligar — nunca os dois escrevendo (A-01 de 36, ADR-008).
+    if (new URL(request.url).pathname.startsWith("/v1/")) {
+      if (!env.DB || env.CORE_F01_ENABLED !== "1") {
+        return Response.json(
+          { code: "CORE_DISABLED", error: "Nucleo F-01 desligado neste ambiente." },
+          { status: 404, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } },
+        );
+      }
+      const roteador = criarRoteadorCore({
+        repo: criarRepositorio(env.DB),
+        // Identidade NUNCA sai de cabecalho. Ver lib/core/identidade.mjs.
+        // `lerSessao` fica ausente ate o Auth.js de ADR-011 entrar; sem ele,
+        // so o modo DEV explicito autentica, e so localmente.
+        resolverIdentidade: criarResolvedorDeIdentidade({
+          dev: Boolean(import.meta.env.DEV),
+          env: env as unknown as Record<string, unknown>,
+        }),
+      });
+      return roteador(request);
+    }
+
     if (["/api/vision/status", "/api/vision/analyze"].includes(new URL(request.url).pathname)) return visionRequest(request, env);
     if (["/api/mechanical/extract", "/api/mechanical/analyze"].includes(new URL(request.url).pathname)) return mechanicalRequest(request, env);
     if (["/api/oem/status", "/api/oem/query"].includes(new URL(request.url).pathname)) return oemRequest(request, env);
