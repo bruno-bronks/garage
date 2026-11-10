@@ -2,6 +2,7 @@ import { olpVaultRequest } from "../lib/olp-vault.mjs";
 import { criarRepositorio } from "../lib/core/repositorio.mjs";
 import { criarRoteadorCore } from "../lib/core/rotas.mjs";
 import { criarResolvedorDeIdentidade } from "../lib/core/identidade.mjs";
+import { criarLeitorDeSessao } from "../lib/core/sessao.mjs";
 import { olpRequest } from "../lib/olp-api.mjs";
 import { oemRequest } from "../lib/oem-api.mjs";
 import { mechanicalRequest } from "../lib/mechanical-agents.mjs";
@@ -24,14 +25,22 @@ const worker = {
           { status: 404, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } },
         );
       }
+      const repo = criarRepositorio(env.DB);
       const roteador = criarRoteadorCore({
-        repo: criarRepositorio(env.DB),
+        repo,
         // Identidade NUNCA sai de cabecalho. Ver lib/core/identidade.mjs.
-        // `lerSessao` fica ausente ate o Auth.js de ADR-011 entrar; sem ele,
-        // so o modo DEV explicito autentica, e so localmente.
+        //
+        // `lerSessao` so e injetado quando ha tabela de sessao, isto e, quando
+        // a migration 0003 foi aplicada. Uma vez presente, ele tem prioridade
+        // absoluta e o modo DEV deixa de ser alcancavel — inclusive em DEV.
+        // Isso e deliberado: com identidade real disponivel, nao deve existir
+        // um segundo caminho mais fraco rodando em paralelo.
         resolverIdentidade: criarResolvedorDeIdentidade({
           dev: Boolean(import.meta.env.DEV),
           env: env as unknown as Record<string, unknown>,
+          lerSessao: env.CORE_SESSAO_ATIVA === "1"
+            ? criarLeitorDeSessao({ repo })
+            : undefined,
         }),
       });
       return roteador(request);

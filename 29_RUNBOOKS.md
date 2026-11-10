@@ -1,5 +1,25 @@
 # 29 — Runbooks operacionais propostos
 
+> **Acrescentado em 10/11/2026 — rodar o núcleo F-01 localmente.** Verificado nesta data numa máquina Windows, com `npm run dev` devolvendo `200` em `/v1/me/tenants` contra D1 real.
+>
+> **`npm run build` + wrangler NÃO serve para exercitar o modo de desenvolvimento.** O build de produção compila `import.meta.env.DEV` como `false` — conferível no bundle, onde a chamada aparece literalmente como `criarResolvedorDeIdentidade({dev:!1, …})`. Logo `CORE_DEV_ACTOR` **nunca** autentica por esse caminho, e a resposta será `401` por mais que a variável seja passada. Isso é o desenho funcionando: identidade de desenvolvimento não deve existir em artefato compilado. Use `npm run dev`.
+>
+> Sequência que funciona, a partir da raiz do projeto:
+>
+> 1. `npm run install:ci` (uma vez).
+> 2. `npm run build` (uma vez, para gerar `dist/server/wrangler.json`, que é o config que o wrangler precisa; sem `--config` apontando para ele, o wrangler não encontra o binding `DB`).
+> 3. Aplicar as migrations ao D1 local:
+>    `npx wrangler d1 execute DB --local --persist-to .wrangler/state --config dist/server/wrangler.json --file=./drizzle/0001_core_f01.sql` — repetir para `0002_idempotencia.sql` e, para ter dados, `seed_local_dev.sql`.
+> 4. Criar `.dev.vars` na raiz com `CORE_F01_ENABLED=1` e `CORE_DEV_ACTOR=user-dev-gestor`. **Sem BOM:** `Out-File -Encoding utf8` no PowerShell 5.1 grava UTF-8 com marca de ordem de byte, e a primeira chave vira `﻿CORE_F01_ENABLED`, que não é reconhecida. Use `-Encoding ascii` ou um editor que grave sem BOM.
+> 5. `npm run dev`. A primeira execução leva cerca de um minuto otimizando dependências. O log confirma `Using secrets defined in .dev.vars`.
+> 6. `Invoke-RestMethod -Uri http://localhost:5173/v1/me/tenants`.
+>
+> Diagnóstico por código de resposta: **404** = `CORE_F01_ENABLED` não chegou, ou `env.DB` ausente; **401** = flag presente mas sem identidade — esperado em build de produção, ver acima; **200** = tudo no lugar.
+>
+> Se `npm run build` falhar com `EPERM` ao remover `dist`, há `workerd` segurando os arquivos: `Get-Process workerd | Stop-Process -Force`. Ctrl+C no terminal do wrangler muitas vezes não basta, porque o `workerd` é processo filho e sobrevive ao sinal.
+>
+> O hash deste arquivo em `MANIFESTO_DOCUMENTAL.md` refere-se à distribuição original; revisões posteriores estão no histórico git.
+
 ## RB-01 — Provedor técnico/IA indisponível
 
 Verificar status/correlação sem expor credenciais; distinguir timeout, quota, contrato e falta de cobertura. Preservar tarefa como failed/abstained/retryable conforme política. Não gerar mock como resposta real. Repetir somente com conhecimento da idempotência/custo; registrar operador e causa. Core continua registrando evidências manuais autorizadas.

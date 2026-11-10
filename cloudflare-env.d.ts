@@ -13,5 +13,12 @@ declare namespace Cloudflare {
      * requisição vira identidade, nem com esta variável definida.
      */
     CORE_DEV_ACTOR?: string;
+    /**
+     * Liga a sessao real (ADR-011) como fonte de identidade. Exige a migration
+     * 0003_sessao.sql aplicada. Quando "1", o modo CORE_DEV_ACTOR deixa de ser
+     * alcancavel, inclusive em build DEV: havendo identidade real, nao deve
+     * existir um caminho mais fraco em paralelo.
+     */
+    CORE_SESSAO_ATIVA?: string;
   }
 }
