@@ -232,6 +232,33 @@ test('O-09 logout revoga a sessão e limpa o cookie', async () => {
   }
 });
 
+test('O-11 falha ao gravar a sessão vira erro limpo, não exceção vazada', async () => {
+  // Aconteceu de verdade em 10/11/2026: a migration 0003 não tinha sido
+  // aplicada ao D1 local, `criarSessao` quebrou com "no such table: sessao" e
+  // a excecao escapou da rota. O usuário era criado e o login morria em 500.
+  const {db, sqlite, fechar} = criarBancoDeTeste();
+  try {
+    sqlite.exec('DROP TABLE sessao');
+    const rotas = criarRotasDeAutenticacao({
+      repo: criarRepositorio(db),
+      config: CONFIG,
+      agora: () => AGORA,
+      trocarCodigo: async () => ({id_token: idTokenDe()}),
+    });
+    const inicio = await rotas(new Request('https://garage.example/v1/auth/login/google'));
+    const estado = valorDoCookie(inicio, NOME_COOKIE_ESTADO);
+    const r = await rotas(pedirCallback(estado, estado));
+
+    assert.equal(r.status, 503);
+    const corpo = await r.text();
+    assert.ok(!/sessao|no such table|SQLITE/i.test(corpo),
+      'vazou detalhe do banco para o cliente: ' + corpo);
+    assert.equal(valorDoCookie(r, NOME_COOKIE_SESSAO), null, 'emitiu cookie sem sessão gravada');
+  } finally {
+    fechar();
+  }
+});
+
 test('O-10 rota de autenticação desconhecida não é tratada', async () => {
   const {rotas, fechar} = montar();
   try {

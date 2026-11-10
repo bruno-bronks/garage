@@ -58,9 +58,9 @@ jobs:
           fi
           # 149 da baseline herdada + 17 de caracterização (37, seção 6)
           # + 11 numeração, 12 isolamento, 14 ciclo de vida, 15 rotas, 8 de
-          # identidade, 9 de sessão e 10 de OIDC da F-01. Subir este piso a
+          # identidade, 9 de sessão e 11 de OIDC da F-01. Subir este piso a
           # cada fatia: piso defasado deixa remover testes sem o CI notar.
-          if [ "$passou" -lt 245 ]; then
+          if [ "$passou" -lt 246 ]; then
             echo "FALHA: contagem caiu para $passou; esperado ao menos 166."
             echo "Teste removido é achado, não ruído. Ver 37, seção 6."
             exit 1
