@@ -1,0 +1,309 @@
+// Fatia F-01 — adaptador entre a tela de recepção e o Core.
+//
+// A REGRA QUE ESTE ARQUIVO EXISTE PARA IMPOR, de A-01 de `36` e `adr/ADR-008`:
+// **nunca os dois gravando**. Enquanto o Core e o `localStorage` forem ambos
+// autoridade, existem dois registros do mesmo atendimento que divergem em
+// silêncio, e nenhum dos dois serve para dizer o que aconteceu com o carro de
+// alguém.
+//
+// Daí três decisões que parecem rígidas e são de propósito:
+//
+//   1. A autoridade é decidida UMA vez, em `detectar()`, e vale para a sessão
+//      inteira. Decidir por gravação deixaria uma entrada ir para o servidor e
+//      a seguinte para o navegador.
+//
+//   2. Com o Core ativo, falha é FALHA. Não há queda para o `localStorage`
+//      quando o servidor cai — essa é a tentação que cria os dois registros.
+//
+//   3. Com o Core inativo, este módulo não toca em nada. O caminho antigo
+//      segue exatamente como estava.
+//
+// LIMITE CONHECIDO, declarado em vez de escondido: o Core não tem transação
+// entre requisições. Cliente, veículo e OS são três gravações, e uma falha na
+// terceira deixa as duas primeiras gravadas. O adaptador não finge o contrário:
+// `gravadoAntesDaFalha` no erro diz exatamente o que ficou. Fechar isso exige
+// uma rota de recepção transacional no servidor — fatia futura.
+
+const ROTA_TENANTS = '/v1/me/tenants';
+
+/** Idempotency-Key: por rota, nunca repetida entre rotas da mesma entrada. */
+function chaveDeIdempotencia(rotulo) {
+  const aleatorio = (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`)
+    .replace(/[^a-z0-9]/gi, '');
+  return `${rotulo}-${aleatorio}`.slice(0, 120).padEnd(16, '0');
+}
+
+/** Converte `datetime-local` do formulário em instante ISO declarado. */
+function instanteDeclarado(valor) {
+  if (typeof valor !== 'string' || valor.trim() === '') return new Date().toISOString();
+  const d = new Date(valor);
+  return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+}
+
+const inteiro = valor => {
+  const n = Number(valor);
+  return Number.isFinite(n) ? Math.trunc(n) : null;
+};
+
+const texto = valor => {
+  const v = String(valor ?? '').trim();
+  return v === '' ? null : v;
+};
+
+class ErroDoCore extends Error {
+  constructor(mensagem, {codigo = null, status = null, gravadoAntesDaFalha = null} = {}) {
+    super(mensagem);
+    this.name = 'ErroDoCore';
+    this.codigo = codigo;
+    this.status = status;
+    this.gravadoAntesDaFalha = gravadoAntesDaFalha;
+  }
+}
+
+/**
+ * @param {object} opcoes
+ * @param {typeof fetch} [opcoes.fetch]
+ * @param {() => void} [opcoes.persistirLocal] só para o teste provar que NÃO é chamada.
+ */
+export function criarAdaptadorCore({
+  fetch: buscar = globalThis.fetch?.bind(globalThis),
+  persistirLocal = null,
+} = {}) {
+  let ativo = false;
+  let tenantId = null;
+
+  async function pedir(caminho, {metodo = 'GET', corpo, rotulo, gravado = null} = {}) {
+    const cabecalhos = {};
+    if (tenantId) cabecalhos['X-Tenant-Id'] = tenantId;
+    if (metodo === 'POST') {
+      cabecalhos['Content-Type'] = 'application/json';
+      cabecalhos['Idempotency-Key'] = chaveDeIdempotencia(rotulo ?? 'core');
+    }
+
+    let resposta;
+    try {
+      resposta = await buscar(caminho, {
+        method: metodo,
+        headers: cabecalhos,
+        credentials: 'same-origin',
+        body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      });
+    } catch (erro) {
+      // Sem queda para o navegador: ver a regra 2 no cabeçalho deste arquivo.
+      throw new ErroDoCore(
+        'Não foi possível falar com o servidor. A entrada NÃO foi registrada. '
+        + 'Verifique a conexão e tente de novo.',
+        {codigo: 'NETWORK', gravadoAntesDaFalha: gravado},
+      );
+    }
+
+    let dados = null;
+    try {
+      dados = await resposta.json();
+    } catch {
+      dados = null;
+    }
+    if (!resposta.ok) {
+      throw new ErroDoCore(
+        dados?.error ?? `O servidor recusou a operação (${resposta.status}).`,
+        {codigo: dados?.code ?? null, status: resposta.status, gravadoAntesDaFalha: gravado},
+      );
+    }
+    return dados;
+  }
+
+  return {
+    get ativo() { return ativo; },
+    get tenantId() { return tenantId; },
+
+    /**
+     * Decide, uma única vez, quem é a autoridade desta sessão.
+     *
+     * Autenticar não basta: identidade diz quem é a pessoa, e só o membership
+     * diz em que oficina ela pode gravar. Sem tenant, o Core não assume.
+     */
+    async detectar() {
+      let dados;
+      try {
+        const resposta = await buscar(ROTA_TENANTS, {credentials: 'same-origin'});
+        if (resposta.status === 401 || resposta.status === 403) {
+          ativo = false;
+          return {ativo: false, motivo: 'sem sessão autenticada no servidor (login não feito)'};
+        }
+        if (!resposta.ok) {
+          ativo = false;
+          return {ativo: false, motivo: `Core indisponível (${resposta.status})`};
+        }
+        dados = await resposta.json();
+      } catch {
+        ativo = false;
+        return {ativo: false, motivo: 'servidor inalcançável'};
+      }
+
+      const primeira = (dados?.items ?? [])[0];
+      if (!primeira?.tenantId) {
+        ativo = false;
+        return {ativo: false, motivo: 'nenhuma oficina autorizada para este usuário'};
+      }
+      tenantId = primeira.tenantId;
+      ativo = true;
+      return {ativo: true, tenantId, papel: primeira.role ?? null};
+    },
+
+    /** Atalho para teste: define a autoridade sem passar pela detecção. */
+    forcarAtivo({tenantId: t}) {
+      tenantId = t;
+      ativo = true;
+    },
+
+    /**
+     * Grava uma entrada de recepção no Core.
+     *
+     * Três requisições em ordem, porque uma depende da anterior: o veículo
+     * precisa do cliente, e a OS precisa dos dois.
+     */
+    async gravarEntrada({input, source = null, options = {}}) {
+      if (!ativo) {
+        throw new ErroDoCore('O Core não está ativo nesta sessão; a gravação não foi tentada.');
+      }
+      if (options.editingId) {
+        // O Core não tem rota de edição nesta fatia. Aceitar gravaria a
+        // alteração só no navegador, e os dois registros passariam a divergir
+        // — exatamente o que ADR-008 proíbe. Recusar é a opção honesta.
+        throw new ErroDoCore(
+          'A edição de uma entrada já registrada ainda não existe no servidor. '
+          + 'Nada foi alterado. Registre uma nova entrada ou aguarde a rota de edição.',
+          {codigo: 'EDIT_NOT_SUPPORTED'},
+        );
+      }
+
+      const cliente = await pedir('/v1/clients', {
+        metodo: 'POST', rotulo: 'cliente',
+        corpo: {
+          name: texto(input.name),
+          phone: texto(input.phone),
+          email: texto(input.email),
+        },
+      });
+
+      const veiculo = await pedir('/v1/vehicles', {
+        metodo: 'POST', rotulo: 'veiculo',
+        gravado: {clientId: cliente.id},
+        corpo: {
+          clientId: cliente.id,
+          plate: String(input.plate ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''),
+          brand: texto(input.brand),
+          model: texto(input.model),
+          color: texto(input.color),
+          // Números, não strings: o contrato declara integer.
+          year: inteiro(input.year),
+          km: inteiro(input.km),
+          modelRefId: texto(input.modelRefId),
+        },
+      });
+
+      const os = await pedir('/v1/work-orders', {
+        metodo: 'POST', rotulo: 'os',
+        gravado: {clientId: cliente.id, vehicleId: veiculo.id},
+        corpo: {
+          clientId: cliente.id,
+          vehicleId: veiculo.id,
+          plate: veiculo.plate,
+          type: 'OFI',
+          complaint: texto(input.complaint),
+          keysReceived: inteiro(input.keys) ?? 0,
+          belongings: texto(input.belongings),
+          receivedBy: texto(input.receivedBy),
+          fuel: texto(input.fuel),
+          notes: texto(input.notes),
+          // AUD-04: só o DECLARADO sai daqui. O instante autenticado é
+          // carimbado pelo servidor, e é dele que sai o ano do número da OS —
+          // mandar `serverReceivedAt` do navegador seria deixar o cliente
+          // escolher o ano da numeração.
+          reportedReceivedAt: instanteDeclarado(input.enteredLocal),
+        },
+      });
+
+      // `persistirLocal` existe para o teste A-04 provar que ela NÃO é chamada.
+      // Se algum dia alguém a invocar aqui, o teste quebra — que é o ponto.
+      void persistirLocal;
+
+      const resultado = {
+        origem: 'core',
+        client: {id: cliente.id, name: cliente.name, phone: input.phone, email: cliente.email ?? null},
+        vehicle: {
+          id: veiculo.id, clientId: cliente.id, plate: veiculo.plate,
+          brand: input.brand, model: input.model, color: input.color,
+          year: inteiro(input.year), km: inteiro(input.km),
+          modelRefId: texto(input.modelRefId), status: 'Em inspeção',
+          workOrderId: os.id,
+        },
+        order: {
+          id: os.id, number: os.number, type: os.type, visitId: os.visitId,
+          status: os.status, revision: os.revision, etag: os.etag,
+          clientId: cliente.id, vehicleId: veiculo.id,
+          enteredAt: instanteDeclarado(input.enteredLocal),
+          complaint: texto(input.complaint), receivedBy: texto(input.receivedBy),
+          keys: inteiro(input.keys) ?? 0, fuel: texto(input.fuel),
+          belongings: texto(input.belongings), notes: texto(input.notes),
+        },
+      };
+
+      // Estado para a TELA redesenhar. Não é o registro — é a projeção do que
+      // o servidor gravou. Cópia, nunca mutação do objeto recebido: mutar o
+      // estado vivo deixaria a tela mostrando algo que a gravação pode não ter
+      // concluído.
+      resultado.db = source ? projetar(source, resultado) : null;
+      return resultado;
+    },
+  };
+}
+
+/** Monta o próximo estado da tela a partir do que o Core devolveu. */
+function projetar(source, {client, vehicle, order}) {
+  const db = structuredClone(source);
+  db.clients = Array.isArray(db.clients) ? db.clients : [];
+  db.vehicles = Array.isArray(db.vehicles) ? db.vehicles : [];
+  db.workOrders = Array.isArray(db.workOrders) ? db.workOrders : [];
+  db.history = Array.isArray(db.history) ? db.history : [];
+
+  // `origem: 'core'` NÃO é enfeite: é o que `semRegistrosDoCore` usa para
+  // impedir que estes registros desçam para o localStorage (A-13).
+  db.clients.push({...client, origem: 'core', createdAt: new Date().toISOString()});
+  db.vehicles.push({...vehicle, origem: 'core', client: client.name});
+  db.workOrders.push({
+    ...order,
+    origem: 'core',
+    clientSnapshot: {name: client.name, phone: client.phone, email: client.email},
+  });
+  db.history.unshift({
+    text: `Recepção concluída no servidor: ${order.number} · ${vehicle.plate}`,
+    date: new Date().toLocaleString('pt-BR', {timeZone: 'America/Sao_Paulo'}),
+  });
+  return db;
+}
+
+/** Coleções cujos registros podem ter vindo do servidor. */
+const COLECOES_DO_NUCLEO = ['clients', 'vehicles', 'workOrders'];
+
+/**
+ * Remove do estado tudo o que foi gravado no Core, para que a serialização
+ * local nunca contenha um registro de que o servidor é autoridade.
+ *
+ * POR QUE EXISTE: `persist()` em public/app.js é chamado por telas que nada
+ * têm a ver com a recepção — histórico, serviços, avarias. Com a OS do Core já
+ * no estado em memória, qualquer uma delas gravaria essa OS no navegador. O
+ * segundo registro não apareceria por decisão de ninguém; apareceria de lado.
+ *
+ * Devolve uma CÓPIA: o estado em memória é o que a tela mostra, e esvaziá-lo
+ * apagaria da tela o atendimento que acabou de ser registrado.
+ */
+export function semRegistrosDoCore(db) {
+  const copia = {...db};
+  for (const colecao of COLECOES_DO_NUCLEO) {
+    if (Array.isArray(copia[colecao])) {
+      copia[colecao] = copia[colecao].filter(registro => registro?.origem !== 'core');
+    }
+  }
+  return copia;
+}

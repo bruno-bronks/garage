@@ -1,0 +1,333 @@
+// Fatia F-01 — adaptador que liga a tela de recepção ao Core. Testes ANTES (P2).
+//
+// ESTE É O ARQUIVO MAIS PERIGOSO DA FATIA. A-01 de `36` e `adr/ADR-008` dizem
+// a mesma coisa de formas diferentes: **nunca os dois gravando**. Enquanto o
+// Core e o `localStorage` forem ambos autoridade, existem dois registros do
+// mesmo atendimento que divergem em silêncio, e nenhum dos dois é confiável
+// para dizer o que aconteceu com o carro de alguém.
+//
+// Por isso o teste A-04 abaixo não verifica um retorno: verifica que a função
+// de persistir local NÃO FOI CHAMADA. É a única forma de provar uma ausência.
+//
+// A decisão de qual dos dois manda é tomada UMA vez, na detecção, e vale para
+// a sessão inteira. Decidir por gravação permitiria uma entrada ir para o Core
+// e a seguinte para o navegador — exatamente a divergência silenciosa que isto
+// existe para impedir.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {criarAdaptadorCore} from '../public/core-adapter.mjs';
+
+const ENTRADA = {
+  name: 'Marina Prado', phone: '21998877665', email: 'marina@exemplo.test',
+  plate: 'XYZ9K88', brand: 'Fiat', model: 'Argo', color: 'Grafite',
+  year: '2022', km: '41230', modelRefId: 'hatch-compacto',
+  enteredLocal: '2026-11-10T09:00', complaint: 'Barulho ao frear a frio',
+  receivedBy: 'Rogério', keys: '2', fuel: '1/2',
+  belongings: 'Estepe', notes: 'Risco no para-lama',
+};
+
+/** fetch falso que grava o que recebeu, para o teste poder conferir. */
+function fetchFalso(rotas) {
+  const chamadas = [];
+  const f = async (url, init = {}) => {
+    const caminho = new URL(url, 'https://local.test').pathname;
+    const metodo = (init.method ?? 'GET').toUpperCase();
+    chamadas.push({
+      caminho, metodo,
+      corpo: init.body ? JSON.parse(init.body) : null,
+      cabecalhos: Object.fromEntries(new Headers(init.headers ?? {})),
+    });
+    const resposta = rotas[`${metodo} ${caminho}`];
+    if (!resposta) return new Response('{}', {status: 404});
+    const r = typeof resposta === 'function' ? resposta(chamadas.length) : resposta;
+    return new Response(JSON.stringify(r.corpo ?? {}), {status: r.status ?? 200});
+  };
+  f.chamadas = chamadas;
+  return f;
+}
+
+const ROTAS_FELIZES = {
+  'GET /v1/me/tenants': {status: 200, corpo: {items: [{tenantId: 'conta-dev', role: 'gestor'}]}},
+  'POST /v1/clients': {status: 201, corpo: {id: 'cli-core-1', name: 'Marina Prado'}},
+  'POST /v1/vehicles': {status: 201, corpo: {id: 'vei-core-1', plate: 'XYZ9K88'}},
+  'POST /v1/work-orders': {
+    status: 201,
+    corpo: {
+      id: 'os-core-1', number: 'OFI202600007', type: 'OFI', visitId: 'vis-core-1',
+      status: 'open', revision: 1, etag: '"1"',
+    },
+  },
+};
+
+test('A-01 sem Core disponível o adaptador não assume autoridade', async () => {
+  const f = fetchFalso({'GET /v1/me/tenants': {status: 401, corpo: {code: 'SIGN_IN_REQUIRED'}}});
+  const a = criarAdaptadorCore({fetch: f});
+  const estado = await a.detectar();
+  assert.equal(estado.ativo, false);
+  assert.match(estado.motivo, /autentic|sess|login/i);
+  // E, não estando ativo, recusa-se a gravar: nada de meio-caminho.
+  await assert.rejects(() => a.gravarEntrada({input: ENTRADA}), /não está ativo/i);
+});
+
+test('A-02 sem tenant o Core não é autoridade, mesmo autenticado', async () => {
+  // Autenticar diz quem a pessoa é; não diz em que oficina ela pode gravar.
+  const f = fetchFalso({'GET /v1/me/tenants': {status: 200, corpo: {items: []}}});
+  const estado = await criarAdaptadorCore({fetch: f}).detectar();
+  assert.equal(estado.ativo, false);
+  assert.match(estado.motivo, /oficina|tenant|conta/i);
+});
+
+test('A-03 com Core ativo a entrada vai para o servidor, na ordem certa', async () => {
+  const f = fetchFalso(ROTAS_FELIZES);
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  const r = await a.gravarEntrada({input: ENTRADA});
+
+  const caminhos = f.chamadas.map(c => `${c.metodo} ${c.caminho}`);
+  assert.deepEqual(caminhos, [
+    'GET /v1/me/tenants',
+    'POST /v1/clients',
+    'POST /v1/vehicles',
+    'POST /v1/work-orders',
+  ], 'ordem errada: veículo precisa do cliente, e a OS precisa dos dois');
+
+  assert.equal(r.order.id, 'os-core-1');
+  assert.equal(r.order.number, 'OFI202600007');
+  assert.equal(r.vehicle.id, 'vei-core-1');
+  assert.equal(r.client.id, 'cli-core-1');
+  // A origem do registro fica marcada: quem ler o objeto depois precisa saber
+  // que ele veio do servidor e não do navegador.
+  assert.equal(r.origem, 'core');
+});
+
+test('A-04 com Core ativo o localStorage NÃO é gravado', async () => {
+  // A-01 de 36 e ADR-008: nunca os dois gravando. Prova de ausência — por isso
+  // o teste espiona a função de persistir em vez de olhar um retorno.
+  const f = fetchFalso(ROTAS_FELIZES);
+  let persistiuLocal = 0;
+  const a = criarAdaptadorCore({
+    fetch: f,
+    persistirLocal: () => { persistiuLocal++; },
+  });
+  await a.detectar();
+  await a.gravarEntrada({input: ENTRADA});
+  assert.equal(persistiuLocal, 0, 'gravou no navegador com o Core ativo: dois registros divergindo');
+});
+
+test('A-05 todo campo do formulário chega ao Core, nenhum se perde', async () => {
+  // Regressão que a migração não pode causar. Se um campo sumir aqui, a
+  // oficina perde informação que já tinha, e só descobre quando precisar dela.
+  const f = fetchFalso(ROTAS_FELIZES);
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  await a.gravarEntrada({input: ENTRADA});
+
+  const cliente = f.chamadas.find(c => c.caminho === '/v1/clients').corpo;
+  assert.equal(cliente.name, 'Marina Prado');
+  assert.equal(cliente.phone, '21998877665');
+  assert.equal(cliente.email, 'marina@exemplo.test');
+
+  const veiculo = f.chamadas.find(c => c.caminho === '/v1/vehicles').corpo;
+  assert.equal(veiculo.clientId, 'cli-core-1');
+  assert.equal(veiculo.plate, 'XYZ9K88');
+  assert.equal(veiculo.brand, 'Fiat');
+  assert.equal(veiculo.color, 'Grafite');
+  // Número, não string: o contrato declara integer, e '2022' falharia nele.
+  assert.equal(veiculo.year, 2022);
+  assert.equal(veiculo.km, 41230);
+  assert.equal(veiculo.modelRefId, 'hatch-compacto');
+
+  const os = f.chamadas.find(c => c.caminho === '/v1/work-orders').corpo;
+  assert.equal(os.clientId, 'cli-core-1');
+  assert.equal(os.vehicleId, 'vei-core-1');
+  assert.equal(os.plate, 'XYZ9K88');
+  assert.equal(os.type, 'OFI');
+  assert.equal(os.complaint, 'Barulho ao frear a frio');
+  assert.equal(os.keysReceived, 2);
+  assert.equal(os.belongings, 'Estepe');
+  assert.equal(os.receivedBy, 'Rogério');
+  assert.equal(os.fuel, '1/2');
+  assert.equal(os.notes, 'Risco no para-lama');
+  // AUD-04: o instante declarado pelo operador vai como declarado. Quem
+  // carimba o instante autenticado é o servidor, e é dele que sai o ano do
+  // número — por isso o cliente não manda `serverReceivedAt`.
+  assert.match(os.reportedReceivedAt, /^2026-11-10T\d{2}:00:00/);
+  assert.equal(os.serverReceivedAt, undefined);
+});
+
+test('A-06 toda gravação leva tenant e chave de idempotência', async () => {
+  const f = fetchFalso(ROTAS_FELIZES);
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  await a.gravarEntrada({input: ENTRADA});
+
+  for (const c of f.chamadas.filter(c => c.metodo === 'POST')) {
+    const h = Object.fromEntries(
+      Object.entries(c.cabecalhos).map(([k, v]) => [k.toLowerCase(), v]),
+    );
+    assert.equal(h['x-tenant-id'], 'conta-dev', `${c.caminho} sem tenant`);
+    assert.ok(h['idempotency-key'] && h['idempotency-key'].length >= 16,
+      `${c.caminho} sem Idempotency-Key utilizável`);
+  }
+
+  // Chaves distintas por rota: repetir a mesma em POSTs diferentes faria a
+  // segunda bater no registro da primeira e voltar a resposta errada.
+  const chaves = f.chamadas.filter(c => c.metodo === 'POST')
+    .map(c => Object.entries(c.cabecalhos).find(([k]) => k.toLowerCase() === 'idempotency-key')[1]);
+  assert.equal(new Set(chaves).size, chaves.length, 'chave de idempotência repetida entre rotas');
+});
+
+test('A-07 falha no meio não é mascarada nem completada pela metade', async () => {
+  // Cliente e veículo gravam, a OS falha. O adaptador NÃO pode devolver um
+  // resultado parecido com sucesso: a recepcionista precisa saber que a OS não
+  // existe. Cliente e veículo ficam gravados — é o que o Core suporta hoje,
+  // sem transação entre requisições — e isso é dito, não escondido.
+  const f = fetchFalso({
+    ...ROTAS_FELIZES,
+    'POST /v1/work-orders': {
+      status: 409,
+      corpo: {code: 'PLATE_HAS_ACTIVE_VISIT', error: 'Esta placa já tem uma visita ativa nesta conta.'},
+    },
+  });
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+
+  await assert.rejects(
+    () => a.gravarEntrada({input: ENTRADA}),
+    erro => {
+      assert.match(erro.message, /visita ativa/i, 'perdeu a mensagem de domínio do servidor');
+      assert.equal(erro.codigo, 'PLATE_HAS_ACTIVE_VISIT');
+      assert.deepEqual(erro.gravadoAntesDaFalha, {clientId: 'cli-core-1', vehicleId: 'vei-core-1'});
+      return true;
+    },
+  );
+});
+
+test('A-08 erro de rede não vira queda silenciosa para o navegador', async () => {
+  // A tentação é "se o servidor caiu, grava local". Isso é exatamente a
+  // divergência que ADR-008 proíbe: os dois registros passam a existir e
+  // ninguém sabe qual vale. Com o Core ativo, falha é falha.
+  const f = async () => { throw new TypeError('Failed to fetch'); };
+  let persistiuLocal = 0;
+  const a = criarAdaptadorCore({
+    fetch: Object.assign(f, {chamadas: []}),
+    persistirLocal: () => { persistiuLocal++; },
+  });
+  a.forcarAtivo({tenantId: 'conta-dev'});
+
+  await assert.rejects(() => a.gravarEntrada({input: ENTRADA}), /servidor|rede|conex/i);
+  assert.equal(persistiuLocal, 0, 'caiu para o navegador quando o servidor falhou');
+});
+
+test('A-09 a autoridade é decidida uma vez e não muda no meio da sessão', async () => {
+  // Decidir por gravação deixaria uma entrada ir para o Core e a seguinte para
+  // o navegador. Dois registros do mesmo pátio, divergindo em silêncio.
+  let respostaDoTenants = {status: 200, corpo: {items: [{tenantId: 'conta-dev', role: 'gestor'}]}};
+  const f = fetchFalso({
+    get 'GET /v1/me/tenants'() { return respostaDoTenants; },
+    ...ROTAS_FELIZES,
+  });
+  const a = criarAdaptadorCore({fetch: f});
+  assert.equal((await a.detectar()).ativo, true);
+
+  // O servidor passa a recusar. A autoridade continua sendo dele: a gravação
+  // falha, e NÃO passa a ser do navegador.
+  respostaDoTenants = {status: 401, corpo: {}};
+  assert.equal(a.ativo, true, 'mudou de autoridade no meio da sessão');
+});
+
+test('A-10 sem Core o caminho antigo segue intacto', async () => {
+  // A fatia não pode quebrar quem não ligou o Core. Com `ativo` falso, o
+  // adaptador não toca em nada: quem grava é o caminho de sempre.
+  const f = fetchFalso({'GET /v1/me/tenants': {status: 404, corpo: {}}});
+  const a = criarAdaptadorCore({fetch: f});
+  const estado = await a.detectar();
+  assert.equal(estado.ativo, false);
+  assert.equal(a.ativo, false);
+  assert.equal(f.chamadas.length, 1, 'tentou falar com o Core mesmo desligado');
+});
+
+test('A-11 o resultado traz o estado para a tela, sem mutar o atual', async () => {
+  // A tela precisa de um `db` para redesenhar. O adaptador monta esse estado
+  // em MEMÓRIA — ele não é o registro, é a projeção do que o servidor gravou.
+  const f = fetchFalso(ROTAS_FELIZES);
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+
+  const atual = {clients: [], vehicles: [], workOrders: [], history: []};
+  const copia = structuredClone(atual);
+  const r = await a.gravarEntrada({source: atual, input: ENTRADA});
+
+  assert.deepEqual(atual, copia, 'mutou o estado recebido em vez de devolver um novo');
+  assert.equal(r.db.workOrders.length, 1);
+  assert.equal(r.db.workOrders[0].number, 'OFI202600007');
+  assert.equal(r.db.vehicles[0].id, 'vei-core-1');
+  assert.equal(r.db.clients[0].id, 'cli-core-1');
+  assert.match(r.db.history[0].text, /OFI202600007/);
+});
+
+test('A-12 editar entrada existente é recusado com o Core ativo, não feito pela metade', async () => {
+  // O Core não tem rota de edição de OS nesta fatia (`updateClient` segue
+  // declarado e não implementado no contrato 07). Aceitar a edição gravaria a
+  // alteração só no navegador — os dois registros divergindo, que é
+  // exatamente o que ADR-008 proíbe. Recusar e dizer por quê é o honesto.
+  const f = fetchFalso(ROTAS_FELIZES);
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+
+  const antes = f.chamadas.length;
+  await assert.rejects(
+    () => a.gravarEntrada({input: ENTRADA, options: {editingId: 'OS-1'}}),
+    /edi[çc][ãa]o/i,
+  );
+  assert.equal(f.chamadas.length, antes, 'tentou gravar mesmo recusando a edição');
+});
+
+test('A-13 registro vindo do Core nunca é serializado para o localStorage', async () => {
+  // O buraco que quase passou: `persist()` em public/app.js é chamado por
+  // OUTRAS telas (log de histórico, serviços, avarias). Com a OS do Core já
+  // no `db` em memória, qualquer uma dessas chamadas gravaria a OS no
+  // navegador — o segundo registro entrando pela porta dos fundos, sem
+  // ninguém ter decidido isso.
+  //
+  // A regra fica numa função só, aplicada ANTES de serializar: o que tem
+  // origem no servidor não desce para o navegador.
+  const {semRegistrosDoCore} = await import('../public/core-adapter.mjs');
+
+  const db = {
+    clients: [{id: 'local-1'}, {id: 'cli-core-1', origem: 'core'}],
+    vehicles: [{id: 'V-001'}, {id: 'vei-core-1', origem: 'core'}],
+    workOrders: [{id: 'OS-local'}, {id: 'os-core-1', origem: 'core'}],
+    damages: [{id: 'D-1'}],
+    settings: {lighting: 'studio'},
+  };
+  const copia = structuredClone(db);
+  const limpo = semRegistrosDoCore(db);
+
+  assert.deepEqual(db, copia, 'mutou o estado em memória; a tela perderia o que mostra');
+  assert.deepEqual(limpo.clients.map(c => c.id), ['local-1']);
+  assert.deepEqual(limpo.vehicles.map(v => v.id), ['V-001']);
+  assert.deepEqual(limpo.workOrders.map(o => o.id), ['OS-local']);
+  // O que não é do Core continua intacto: avarias e ajustes são locais.
+  assert.deepEqual(limpo.damages, db.damages);
+  assert.deepEqual(limpo.settings, db.settings);
+
+  const texto = JSON.stringify(limpo);
+  for (const id of ['cli-core-1', 'vei-core-1', 'os-core-1']) {
+    assert.ok(!texto.includes(id), `id do Core (${id}) foi para o navegador`);
+  }
+});
+
+test('A-14 o que o adaptador devolve já vem marcado como do Core', async () => {
+  // Sem a marca, A-13 não tem o que filtrar.
+  const f = fetchFalso(ROTAS_FELIZES);
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  const r = await a.gravarEntrada({
+    source: {clients: [], vehicles: [], workOrders: [], history: []},
+    input: ENTRADA,
+  });
+  for (const colecao of ['clients', 'vehicles', 'workOrders']) {
+    assert.equal(r.db[colecao][0].origem, 'core', `${colecao} sem marca de origem`);
+  }
+});

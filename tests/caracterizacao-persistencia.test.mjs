@@ -20,6 +20,18 @@ import {demoData} from '../public/demo-data.js';
 const root = new URL('../', import.meta.url);
 const src = f => readFileSync(fileURLToPath(new URL(f, root)), 'utf8');
 
+/**
+ * Acha a linha do fonte que contem um trecho, e falha alto se nao achar.
+ * Ancorar teste estatico em NUMERO de linha torna a suite fragil a
+ * qualquer insercao no topo do arquivo: o teste quebra sem que o
+ * comportamento caracterizado tenha mudado, que e ruido, nao achado.
+ */
+const linhaQueContem = (arquivo, trecho) => {
+  const achada = src(arquivo).split(/\r?\n/).find(l => l.includes(trecho));
+  assert.ok(achada, `nao achei em ${arquivo} a linha com: ${trecho}`);
+  return achada;
+};
+
 let n = 0;
 const uuid = () => 'FIX-' + String(++n).padStart(4, '0');
 const intake = (over = {}) => ({
@@ -43,7 +55,10 @@ test('C-09 formato do localStorage bronks-garage-v1: version=1 e sete chaves no 
 });
 
 test('C-10 [estático] a guarda de carga exige só version=1 e 4 arrays: sem validação de conteúdo', () => {
-  const guard = src('public/app.js').split('\n')[25];
+  // Localizado por CONTEUDO, nao por numero de linha: a versao anterior usava
+  // o indice 25 e quebrou quando um import entrou no topo de app.js em
+  // 10/11/2026. As asserticoes abaixo sao as mesmas; so a ancora mudou.
+  const guard = linhaQueContem('public/app.js', "localStorage.getItem('bronks-garage-v1')");
   assert.match(guard, /db\?\.version!==1/);
   for (const f of ['damages', 'services', 'vehicles', 'history']) {
     assert.match(guard, new RegExp('Array\\.isArray\\(db\\.' + f + '\\)'));
@@ -104,7 +119,8 @@ test('C-14 [estático] quatro kinds no IndexedDB, cada um ancorado no seu ponto 
 });
 
 test('C-15 [estático] o evento storage substitui o db inteiro entre abas, sem reconciliação', () => {
-  const listener = src('public/app.js').split('\n')[101];
+  // Localizado por CONTEUDO, nao por numero de linha - ver a nota em C-10.
+  const listener = linhaQueContem('public/app.js', "addEventListener('storage'");
   assert.match(listener, /addEventListener\('storage'/);
   assert.match(listener, /db=normalizeReception\(/); // substituição total
   // aceita o payload checando apenas 3 arrays; não compara revisão, versão nem instante
