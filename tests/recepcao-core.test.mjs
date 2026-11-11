@@ -12,23 +12,24 @@
 // se perderem, a migração apaga informação que a oficina usa.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {criarBancoDeTeste, semearDuasContas} from './apoio/d1-sqlite.mjs';
+import {criarBanco, semearContas} from './apoio/banco.mjs';
 import {criarRepositorio} from '../lib/core/repositorio.mjs';
 import {criarRoteadorCore} from '../lib/core/rotas.mjs';
 
 const AGORA = '2026-11-10T12:00:00.000Z';
 const BASE = 'https://garage.example';
 
-function montar({identidade = 'user-A'} = {}) {
-  const {db, sqlite, fechar} = criarBancoDeTeste();
-  const contas = semearDuasContas(sqlite, AGORA);
+async function montar({identidade = 'user-A'} = {}) {
+  const banco = await criarBanco();
+  const {db} = banco;
+  const contas = await semearContas(banco, AGORA);
   const repo = criarRepositorio(db);
   const roteador = criarRoteadorCore({
     repo,
     resolverIdentidade: async () => (identidade ? {usuarioId: identidade} : null),
     agora: () => AGORA,
   });
-  return {roteador, repo, sqlite, contas, fechar};
+  return {roteador, repo, banco, contas};
 }
 
 let contador = 0;
@@ -52,7 +53,7 @@ const VEICULO = {
 };
 
 test('C-01 cria cliente e veículo, e o e-mail é normalizado', async () => {
-  const {roteador, sqlite, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const rc = await pedir(roteador, '/v1/clients', {
       metodo: 'POST', tenant: contas.A.contaId, corpo: CLIENTE,
@@ -70,20 +71,20 @@ test('C-01 cria cliente e veículo, e o e-mail é normalizado', async () => {
     assert.equal(veiculo.clientId, cliente.id);
     assert.equal(veiculo.modelRefId, 'hatch-compacto');
 
-    const linha = sqlite.prepare('SELECT * FROM cliente WHERE id = ?').get(cliente.id);
+    const linha = await banco.uma('SELECT * FROM cliente WHERE id = ?', cliente.id);
     // Minúsculas no banco: e-mail é chave de correlação, e "Marina@" e
     // "marina@" são a mesma caixa postal.
     assert.equal(linha.email, 'marina@exemplo.test');
     assert.equal(linha.conta_id, contas.A.contaId);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('C-02 veículo não pode apontar para cliente de outra conta', async () => {
   // Sem esta guarda, conhecer o uuid alheio bastaria para pendurar um veículo
   // na conta errada — e a partir daí a visita e a OS seguiriam o mesmo caminho.
-  const {roteador, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const r = await pedir(roteador, '/v1/vehicles', {
       metodo: 'POST', tenant: contas.A.contaId,
@@ -91,12 +92,12 @@ test('C-02 veículo não pode apontar para cliente de outra conta', async () => 
     });
     assert.equal(r.status, 404, await r.clone().text());
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('C-03 listagem só devolve o cadastro da conta do ator', async () => {
-  const {roteador, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     await pedir(roteador, '/v1/clients', {metodo: 'POST', tenant: contas.A.contaId, corpo: CLIENTE});
     const r = await pedir(roteador, '/v1/clients', {tenant: contas.A.contaId});
@@ -108,7 +109,7 @@ test('C-03 listagem só devolve o cadastro da conta do ator', async () => {
     const alheia = await pedir(roteador, '/v1/clients', {tenant: contas.B.contaId});
     assert.equal(alheia.status, 403);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
@@ -116,7 +117,7 @@ test('C-04 campos da recepção chegam inteiros ao banco', async () => {
   // Regressão que a migração não pode causar: a tela atual grava quem recebeu,
   // combustível e observações. Se o Core não carregar isso, ligar a tela nele
   // apaga dado que a oficina já tem.
-  const {roteador, sqlite, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const r = await pedir(roteador, '/v1/work-orders', {
       metodo: 'POST', tenant: contas.A.contaId,
@@ -133,17 +134,17 @@ test('C-04 campos da recepção chegam inteiros ao banco', async () => {
     assert.equal(os.receivedBy, 'Rogério da recepção');
     assert.equal(os.fuel, '1/2');
 
-    const linha = sqlite.prepare('SELECT * FROM ordem_servico WHERE id = ?').get(os.id);
+    const linha = await banco.uma('SELECT * FROM ordem_servico WHERE id = ?', os.id);
     assert.equal(linha.recebido_por, 'Rogério da recepção');
     assert.equal(linha.combustivel, '1/2');
     assert.match(linha.observacoes, /para-lama direito/);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('C-05 cadastro exige tenant, identidade e campos mínimos', async () => {
-  const {roteador, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const semTenant = await pedir(roteador, '/v1/clients', {metodo: 'POST', corpo: CLIENTE});
     assert.equal(semTenant.status, 400);
@@ -158,19 +159,19 @@ test('C-05 cadastro exige tenant, identidade e campos mínimos', async () => {
     });
     assert.equal(semChave.status, 400);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('C-06 sem identidade nenhum cadastro é criado', async () => {
-  const {roteador, sqlite, contas, fechar} = montar({identidade: null});
+  const {roteador, contas, banco} = await montar({identidade: null});
   try {
     const r = await pedir(roteador, '/v1/clients', {
       metodo: 'POST', tenant: contas.A.contaId, corpo: CLIENTE,
     });
     assert.equal(r.status, 401);
-    assert.equal(sqlite.prepare('SELECT COUNT(*) c FROM cliente').get().c, 2, 'gravou sem identidade');
+    assert.equal((await banco.uma('SELECT COUNT(*) c FROM cliente')).c, 2, 'gravou sem identidade');
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });

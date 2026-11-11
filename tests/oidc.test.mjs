@@ -10,7 +10,7 @@
 // outro emissor, e-mail não verificado. Nenhum deles pode criar sessão.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {criarBancoDeTeste} from './apoio/d1-sqlite.mjs';
+import {criarBanco} from './apoio/banco.mjs';
 import {criarRepositorio} from '../lib/core/repositorio.mjs';
 import {criarRotasDeAutenticacao, NOME_COOKIE_ESTADO} from '../lib/core/oidc.mjs';
 import {NOME_COOKIE_SESSAO} from '../lib/core/sessao.mjs';
@@ -40,8 +40,9 @@ const idTokenDe = (reivindicacoes = {}) => {
   return `${b64({alg: 'RS256'})}.${b64(corpo)}.assinatura-nao-verificada`;
 };
 
-function montar({trocarCodigo} = {}) {
-  const {db, sqlite, fechar} = criarBancoDeTeste();
+async function montar({trocarCodigo} = {}) {
+  const banco = await criarBanco();
+  const {db} = banco;
   const repo = criarRepositorio(db);
   const rotas = criarRotasDeAutenticacao({
     repo,
@@ -49,7 +50,7 @@ function montar({trocarCodigo} = {}) {
     agora: () => AGORA,
     trocarCodigo: trocarCodigo ?? (async () => ({id_token: idTokenDe()})),
   });
-  return {rotas, repo, sqlite, fechar};
+  return {rotas, repo, banco};
 }
 
 const cookiesDe = resposta =>
@@ -78,7 +79,7 @@ async function loginCompleto(rotas) {
 }
 
 test('O-01 o início redireciona ao provedor com os parâmetros exigidos', async () => {
-  const {rotas, fechar} = montar();
+  const {rotas, banco} = await montar();
   try {
     const r = await rotas(new Request('https://garage.example/v1/auth/login/google'));
     assert.equal(r.status, 302);
@@ -94,42 +95,42 @@ test('O-01 o início redireciona ao provedor com os parâmetros exigidos', async
     assert.match(cookie, /HttpOnly/);
     assert.match(cookie, /SameSite=Lax/);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('O-02 login bem-sucedido cria usuário, sessão e cookie de sessão', async () => {
-  const {rotas, sqlite, fechar} = montar();
+  const {rotas, banco} = await montar();
   try {
     const {resposta} = await loginCompleto(rotas);
     assert.equal(resposta.status, 302);
     const token = valorDoCookie(resposta, NOME_COOKIE_SESSAO);
     assert.ok(token, 'não emitiu cookie de sessão');
 
-    const u = sqlite.prepare('SELECT * FROM usuario WHERE email = ?').get('mecanico@exemplo.test');
+    const u = await banco.uma('SELECT * FROM usuario WHERE email = ?', 'mecanico@exemplo.test');
     assert.ok(u, 'usuário não foi criado');
-    assert.equal(sqlite.prepare('SELECT COUNT(*) c FROM sessao').get().c, 1);
+    assert.equal((await banco.uma('SELECT COUNT(*) c FROM sessao')).c, 1);
     // O cookie de state é descartado depois de usado: não serve duas vezes.
     assert.ok(cookiesDe(resposta).some(c => c.startsWith(`${NOME_COOKIE_ESTADO}=;`)));
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('O-03 login repetido reusa o usuário, não duplica', async () => {
-  const {rotas, sqlite, fechar} = montar();
+  const {rotas, banco} = await montar();
   try {
     await loginCompleto(rotas);
     await loginCompleto(rotas);
-    assert.equal(sqlite.prepare('SELECT COUNT(*) c FROM usuario').get().c, 1);
-    assert.equal(sqlite.prepare('SELECT COUNT(*) c FROM sessao').get().c, 2);
+    assert.equal((await banco.uma('SELECT COUNT(*) c FROM usuario')).c, 1);
+    assert.equal((await banco.uma('SELECT COUNT(*) c FROM sessao')).c, 2);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('O-04 state divergente, ausente no cookie ou ausente na URL: nenhuma sessão', async () => {
-  const {rotas, sqlite, fechar} = montar();
+  const {rotas, banco} = await montar();
   try {
     const casos = [
       ['divergente', pedirCallback('estado-a', 'estado-b')],
@@ -143,9 +144,9 @@ test('O-04 state divergente, ausente no cookie ou ausente na URL: nenhuma sessã
       assert.equal(r.status, 400, `caso ${rotulo}`);
       assert.equal(valorDoCookie(r, NOME_COOKIE_SESSAO), null, `caso ${rotulo} emitiu sessão`);
     }
-    assert.equal(sqlite.prepare('SELECT COUNT(*) c FROM sessao').get().c, 0);
+    assert.equal((await banco.uma('SELECT COUNT(*) c FROM sessao')).c, 0);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
@@ -154,21 +155,21 @@ test('O-05 id_token de outro emissor ou para outro cliente é recusado', async (
     ['emissor', {iss: 'https://atacante.example'}],
     ['audiência', {aud: 'outro-cliente.apps.googleusercontent.com'}],
   ]) {
-    const {rotas, sqlite, fechar} = montar({
+    const {rotas, banco} = await montar({
       trocarCodigo: async () => ({id_token: idTokenDe(reivindicacoes)}),
     });
     try {
       const {resposta} = await loginCompleto(rotas);
       assert.equal(resposta.status, 401, `caso ${rotulo}`);
-      assert.equal(sqlite.prepare('SELECT COUNT(*) c FROM sessao').get().c, 0, `caso ${rotulo}`);
+      assert.equal((await banco.uma('SELECT COUNT(*) c FROM sessao')).c, 0, `caso ${rotulo}`);
     } finally {
-      fechar();
+      await banco.fechar();
     }
   }
 });
 
 test('O-06 id_token expirado é recusado', async () => {
-  const {rotas, sqlite, fechar} = montar({
+  const {rotas, banco} = await montar({
     trocarCodigo: async () => ({
       id_token: idTokenDe({exp: Math.floor(new Date(AGORA).getTime() / 1000) - 10}),
     }),
@@ -176,29 +177,29 @@ test('O-06 id_token expirado é recusado', async () => {
   try {
     const {resposta} = await loginCompleto(rotas);
     assert.equal(resposta.status, 401);
-    assert.equal(sqlite.prepare('SELECT COUNT(*) c FROM sessao').get().c, 0);
+    assert.equal((await banco.uma('SELECT COUNT(*) c FROM sessao')).c, 0);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('O-07 e-mail não verificado não entra', async () => {
   // Sem isso, quem controlasse um provedor que emite e-mail não verificado
   // poderia reivindicar o endereço de outra pessoa.
-  const {rotas, sqlite, fechar} = montar({
+  const {rotas, banco} = await montar({
     trocarCodigo: async () => ({id_token: idTokenDe({email_verified: false})}),
   });
   try {
     const {resposta} = await loginCompleto(rotas);
     assert.equal(resposta.status, 401);
-    assert.equal(sqlite.prepare('SELECT COUNT(*) c FROM usuario').get().c, 0);
+    assert.equal((await banco.uma('SELECT COUNT(*) c FROM usuario')).c, 0);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('O-08 falha na troca do código não vira sessão nem vaza o erro do provedor', async () => {
-  const {rotas, sqlite, fechar} = montar({
+  const {rotas, banco} = await montar({
     trocarCodigo: async () => {
       throw new Error('invalid_client: segredo errado do cliente XYZ');
     },
@@ -208,14 +209,14 @@ test('O-08 falha na troca do código não vira sessão nem vaza o erro do proved
     assert.equal(resposta.status, 502);
     const corpo = await resposta.text();
     assert.ok(!corpo.includes('XYZ'), 'vazou detalhe do provedor para o cliente');
-    assert.equal(sqlite.prepare('SELECT COUNT(*) c FROM sessao').get().c, 0);
+    assert.equal((await banco.uma('SELECT COUNT(*) c FROM sessao')).c, 0);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('O-09 logout revoga a sessão e limpa o cookie', async () => {
-  const {rotas, repo, fechar} = montar();
+  const {rotas, repo, banco} = await montar();
   try {
     const {resposta} = await loginCompleto(rotas);
     const token = valorDoCookie(resposta, NOME_COOKIE_SESSAO);
@@ -228,7 +229,7 @@ test('O-09 logout revoga a sessão e limpa o cookie', async () => {
     assert.equal(await repo.validarSessao({token, instante: AGORA}), null, 'sessão sobreviveu ao logout');
     assert.ok(cookiesDe(saida).some(c => c.startsWith(`${NOME_COOKIE_SESSAO}=;`)));
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
@@ -236,9 +237,10 @@ test('O-11 falha ao gravar a sessão vira erro limpo, não exceção vazada', as
   // Aconteceu de verdade em 10/11/2026: a migration 0003 não tinha sido
   // aplicada ao D1 local, `criarSessao` quebrou com "no such table: sessao" e
   // a excecao escapou da rota. O usuário era criado e o login morria em 500.
-  const {db, sqlite, fechar} = criarBancoDeTeste();
+  const banco = await criarBanco();
+  const {db} = banco;
   try {
-    sqlite.exec('DROP TABLE sessao');
+    await banco.exec('DROP TABLE sessao');
     const rotas = criarRotasDeAutenticacao({
       repo: criarRepositorio(db),
       config: CONFIG,
@@ -255,16 +257,16 @@ test('O-11 falha ao gravar a sessão vira erro limpo, não exceção vazada', as
       'vazou detalhe do banco para o cliente: ' + corpo);
     assert.equal(valorDoCookie(r, NOME_COOKIE_SESSAO), null, 'emitiu cookie sem sessão gravada');
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('O-10 rota de autenticação desconhecida não é tratada', async () => {
-  const {rotas, fechar} = montar();
+  const {rotas, banco} = await montar();
   try {
     assert.equal(await rotas(new Request('https://garage.example/v1/work-orders')), null,
       'o módulo de auth respondeu por uma rota que não é dele');
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });

@@ -13,8 +13,18 @@
 // aplicação usará, e é isso que faz o RLS valer aqui (OB-27).
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import pg from 'pg';
 import {criarAdaptadorPg} from '../../lib/core/pg-adapter.mjs';
+
+// Importacao tardia: sem `node_modules`, este modulo ainda carrega e
+// `pgDisponivel()` responde `false`, para os testes PULAREM em vez de
+// explodirem. Um erro de modulo nao e o mesmo que "PostgreSQL ausente", e
+// confundir os dois esconderia a diferenca entre nao rodou e nao existe.
+let pg = null;
+async function driver() {
+  if (pg) return pg;
+  ({default: pg} = await import('pg'));
+  return pg;
+}
 
 const MIGRACAO = fileURLToPath(new URL('../../drizzle/pg/0001_core_f01.sql', import.meta.url));
 
@@ -27,14 +37,15 @@ let disponivel = null;
 /** Diz se há PostgreSQL acessível, sem derrubar a suíte quando não há. */
 export async function pgDisponivel() {
   if (disponivel !== null) return disponivel;
-  const pool = new pg.Pool({connectionString: URL_PG, connectionTimeoutMillis: 3000, max: 1});
+  let pool;
   try {
+    pool = new (await driver()).Pool({connectionString: URL_PG, connectionTimeoutMillis: 3000, max: 1});
     await pool.query('SELECT 1');
     disponivel = true;
   } catch {
     disponivel = false;
   } finally {
-    await pool.end().catch(() => {});
+    await pool?.end().catch(() => {});
   }
   return disponivel;
 }
@@ -51,7 +62,8 @@ let contador = 0;
  */
 export async function criarBancoPg() {
   const schema = `t_${process.pid}_${++contador}_${Math.random().toString(36).slice(2, 8)}`;
-  const admin = new pg.Pool({connectionString: URL_PG, max: 2});
+  const PG = await driver();
+  const admin = new PG.Pool({connectionString: URL_PG, max: 2});
 
   const sql = readFileSync(MIGRACAO, 'utf8');
   await admin.query(`CREATE SCHEMA ${schema}`);
@@ -67,7 +79,8 @@ export async function criarBancoPg() {
     cliente.release();
   }
 
-  const pool = new pg.Pool({connectionString: URL_PG, max: 4});
+  const clientesAdmin = [];
+  const pool = new PG.Pool({connectionString: URL_PG, max: 4});
   const adaptador = criarAdaptadorPg({pool});
 
   return {
@@ -84,6 +97,30 @@ export async function criarBancoPg() {
         if (contaId) await ctx.definirConta(contaId);
         return fn(ctx.db, ctx);
       });
+    },
+
+    /**
+     * `db` com a forma do binding, sobre conexão ADMINISTRATIVA.
+     *
+     * Usado pela suíte geral (`GARAGE_MOTOR=pg`) para medir o filtro da
+     * APLICAÇÃO sobre PostgreSQL, exatamente como ela media sobre o duplo
+     * SQLite. O superusuário ignora o RLS, e isso é deliberado: a prova do RLS
+     * é de `rls-postgres.test.mjs`, não desta. Ver o cabeçalho de `banco.mjs`.
+     */
+    async dbAdministrativo() {
+      const cliente = await admin.connect();
+      await cliente.query(`SET search_path TO ${schema}`);
+      clientesAdmin.push(cliente);
+      const umaConexao = {connect: async () => ({
+        query: (t, v) => cliente.query(t, v),
+        release() {},
+      })};
+      const adap = criarAdaptadorPg({pool: umaConexao});
+      // A suíte geral não abre escopo por requisição: devolve um `db` direto,
+      // amarrado a esta conexão, com a mesma superfície que o repositório usa.
+      let interno = null;
+      await adap.comRequisicao(async ctx => { interno = ctx.db; });
+      return interno;
     },
 
     /**
@@ -104,6 +141,7 @@ export async function criarBancoPg() {
     },
 
     async fechar() {
+      for (const c of clientesAdmin) { try { c.release(); } catch { /* já solto */ } }
       await pool.end().catch(() => {});
       await admin.query(`DROP SCHEMA ${schema} CASCADE`).catch(() => {});
       await admin.end().catch(() => {});

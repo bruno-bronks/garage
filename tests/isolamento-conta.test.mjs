@@ -15,16 +15,17 @@ import assert from 'node:assert/strict';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
-import {criarBancoDeTeste, semearDuasContas} from './apoio/d1-sqlite.mjs';
+import {criarBanco, semearContas} from './apoio/banco.mjs';
 import {criarRepositorio, ErroAutorizacao} from '../lib/core/repositorio.mjs';
 
 const AGORA = '2026-11-09T12:00:00.000Z';
 
-function montar() {
-  const {db, sqlite, fechar} = criarBancoDeTeste();
-  const contas = semearDuasContas(sqlite, AGORA);
+async function montar() {
+  const banco = await criarBanco();
+  const {db} = banco;
+  const contas = await semearContas(banco, AGORA);
   const repo = criarRepositorio(db);
-  return {repo, sqlite, contas, fechar};
+  return {repo, banco, contas};
 }
 
 const entrada = (c, over = {}) => ({
@@ -43,7 +44,7 @@ const entrada = (c, over = {}) => ({
 });
 
 test('F01-T01 ator da conta A não lê OS da conta B, nem descobre que ela existe', async () => {
-  const {repo, contas, fechar} = montar();
+  const {repo, contas, banco} = await montar();
   try {
     const daB = await repo.abrirVisitaComOS(entrada(contas.B));
 
@@ -63,12 +64,12 @@ test('F01-T01 ator da conta A não lê OS da conta B, nem descobre que ela exist
     const lista = await repo.listarOS({contaId: contas.A.contaId, atorId: contas.A.usuarioId});
     assert.equal(lista.length, 0);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('F01-T02 membership é resolvido no servidor: contaId do cliente não é prova', async () => {
-  const {repo, contas, fechar} = montar();
+  const {repo, contas, banco} = await montar();
   try {
     // ator de A declarando ser da conta B — é o cabeçalho forjado de D-10
     await assert.rejects(
@@ -80,27 +81,27 @@ test('F01-T02 membership é resolvido no servidor: contaId do cliente não é pr
       ErroAutorizacao,
     );
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('F01-T02b membership revogado deixa de valer na requisição seguinte', async () => {
-  const {repo, sqlite, contas, fechar} = montar();
+  const {repo, contas, banco} = await montar();
   try {
     assert.equal((await repo.listarOS({contaId: contas.A.contaId, atorId: contas.A.usuarioId})).length, 0);
-    sqlite.prepare('UPDATE membership SET revogado_em = ? WHERE conta_id = ?').run(AGORA, contas.A.contaId);
+    await banco.exec('UPDATE membership SET revogado_em = ? WHERE conta_id = ?', AGORA, contas.A.contaId);
     await assert.rejects(
       () => repo.listarOS({contaId: contas.A.contaId, atorId: contas.A.usuarioId}),
       ErroAutorizacao,
       'revogação não teve efeito imediato',
     );
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('F01-T08 cliente ou veículo de outra conta é recusado na criação', async () => {
-  const {repo, contas, fechar} = montar();
+  const {repo, contas, banco} = await montar();
   try {
     await assert.rejects(
       () => repo.abrirVisitaComOS(entrada(contas.A, {clienteId: contas.B.clienteId})),
@@ -111,30 +112,28 @@ test('F01-T08 cliente ou veículo de outra conta é recusado na criação', asyn
       /ve[ií]culo/i,
     );
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('F01-T04 duas OS na mesma conta recebem números distintos', async () => {
-  const {repo, sqlite, contas, fechar} = montar();
+  const {repo, contas, banco} = await montar();
   try {
     const a = await repo.abrirVisitaComOS(entrada(contas.A));
     // segunda visita precisa de outra placa: a primeira ainda está ativa
-    sqlite.prepare(
-      'INSERT INTO veiculo(id,conta_id,cliente_id,placa,marca,modelo,cor,ano,km,criado_em) VALUES(?,?,?,?,?,?,?,?,?,?)',
-    ).run('vei-A2', contas.A.contaId, contas.A.clienteId, 'XYZ4K56', 'VW', 'Gol', 'Preto', 2019, 10, AGORA);
+    await banco.exec('INSERT INTO veiculo(id,conta_id,cliente_id,placa,marca,modelo,cor,ano,km,criado_em) VALUES(?,?,?,?,?,?,?,?,?,?)', 'vei-A2', contas.A.contaId, contas.A.clienteId, 'XYZ4K56', 'VW', 'Gol', 'Preto', 2019, 10, AGORA);
     const b = await repo.abrirVisitaComOS(entrada(contas.A, {veiculoId: 'vei-A2', placa: 'XYZ4K56'}));
 
     assert.equal(a.numero, 'OFI202600001');
     assert.equal(b.numero, 'OFI202600002');
     assert.notEqual(a.ordemId, b.ordemId);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('F01-T05 o mesmo número existe em duas contas: unicidade é POR CONTA', async () => {
-  const {repo, contas, fechar} = montar();
+  const {repo, contas, banco} = await montar();
   try {
     const a = await repo.abrirVisitaComOS(entrada(contas.A));
     const b = await repo.abrirVisitaComOS(entrada(contas.B));
@@ -142,34 +141,32 @@ test('F01-T05 o mesmo número existe em duas contas: unicidade é POR CONTA', as
     assert.equal(b.numero, 'OFI202600001'); // mesma string, contas diferentes
     assert.notEqual(a.ordemId, b.ordemId);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('OB-24 a constraint UNIQUE segura a colisão quando o contador mente', async () => {
-  const {repo, sqlite, contas, fechar} = montar();
+  const {repo, contas, banco} = await montar();
   try {
     await repo.abrirVisitaComOS(entrada(contas.A));
     // contador sabotado: volta para 0, como num restore ou import mal-feito
-    sqlite.prepare('UPDATE contador_os SET valor = 0 WHERE conta_id = ?').run(contas.A.contaId);
-    sqlite.prepare(
-      'INSERT INTO veiculo(id,conta_id,cliente_id,placa,marca,modelo,cor,ano,km,criado_em) VALUES(?,?,?,?,?,?,?,?,?,?)',
-    ).run('vei-A3', contas.A.contaId, contas.A.clienteId, 'QRS7T89', 'VW', 'Up', 'Azul', 2018, 10, AGORA);
+    await banco.exec('UPDATE contador_os SET valor = 0 WHERE conta_id = ?', contas.A.contaId);
+    await banco.exec('INSERT INTO veiculo(id,conta_id,cliente_id,placa,marca,modelo,cor,ano,km,criado_em) VALUES(?,?,?,?,?,?,?,?,?,?)', 'vei-A3', contas.A.contaId, contas.A.clienteId, 'QRS7T89', 'VW', 'Up', 'Azul', 2018, 10, AGORA);
 
     await assert.rejects(
       () => repo.abrirVisitaComOS(entrada(contas.A, {veiculoId: 'vei-A3', placa: 'QRS7T89'})),
       /UNIQUE|n[uú]mero/i,
       'o contador sabotado emitiu número repetido sem o banco barrar',
     );
-    const n = sqlite.prepare('SELECT COUNT(*) c FROM ordem_servico WHERE conta_id = ?').get(contas.A.contaId).c;
+    const n = (await banco.uma('SELECT COUNT(*) c FROM ordem_servico WHERE conta_id = ?', contas.A.contaId)).c;
     assert.equal(n, 1, 'gravou OS com número duplicado');
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('ADR-012 uma visita aceita OFI e PIN, mas não dois do mesmo tipo', async () => {
-  const {repo, contas, fechar} = montar();
+  const {repo, contas, banco} = await montar();
   try {
     const os1 = await repo.abrirVisitaComOS(entrada(contas.A, {tipo: 'OFI'}));
     const os2 = await repo.acrescentarOS({
@@ -189,12 +186,12 @@ test('ADR-012 uma visita aceita OFI e PIN, mas não dois do mesmo tipo', async (
       'aceitou duas OS do mesmo tipo na mesma visita',
     );
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('FR-003 uma placa não tem duas visitas ativas na mesma conta', async () => {
-  const {repo, sqlite, contas, fechar} = montar();
+  const {repo, contas, banco} = await montar();
   try {
     const v1 = await repo.abrirVisitaComOS(entrada(contas.A));
     await assert.rejects(
@@ -204,28 +201,28 @@ test('FR-003 uma placa não tem duas visitas ativas na mesma conta', async () =>
     // a mesma placa em OUTRA conta é livre: a fronteira é a conta
     await repo.abrirVisitaComOS(entrada(contas.B));
     // e depois de encerrada, a placa pode voltar
-    sqlite.prepare('UPDATE visita SET encerrada_em = ? WHERE id = ?').run(AGORA, v1.visitaId);
+    await banco.exec('UPDATE visita SET encerrada_em = ? WHERE id = ?', AGORA, v1.visitaId);
     const v2 = await repo.abrirVisitaComOS(entrada(contas.A));
     assert.notEqual(v2.visitaId, v1.visitaId);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('AUD-04 instante declarado e instante do servidor ficam em colunas distintas', async () => {
-  const {repo, sqlite, contas, fechar} = montar();
+  const {repo, contas, banco} = await montar();
   try {
     const r = await repo.abrirVisitaComOS(entrada(contas.A, {
       entradaDeclarada: '2025-01-02T10:00:00.000Z', // operador digita ano passado
       instanteServidor: AGORA,
     }));
-    const v = sqlite.prepare('SELECT * FROM visita WHERE id = ?').get(r.visitaId);
+    const v = await banco.uma('SELECT * FROM visita WHERE id = ?', r.visitaId);
     assert.equal(v.entrada_declarada, '2025-01-02T10:00:00.000Z');
     assert.equal(v.entrada_servidor, AGORA);
     // D2.3: o ano do número vem do servidor, não do que foi digitado
     assert.equal(r.numero, 'OFI202600001', 'o ano do número seguiu a data declarada');
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
@@ -262,10 +259,10 @@ test('OB-21 nenhum SQL fora do repositório: ponto único de acesso', () => {
 });
 
 test('NFR-011 toda criação grava auditoria, sem dado pessoal nem placa', async () => {
-  const {repo, sqlite, contas, fechar} = montar();
+  const {repo, contas, banco} = await montar();
   try {
     const r = await repo.abrirVisitaComOS(entrada(contas.A));
-    const linhas = sqlite.prepare('SELECT * FROM auditoria WHERE conta_id = ?').all(contas.A.contaId);
+    const linhas = await banco.todas('SELECT * FROM auditoria WHERE conta_id = ?', contas.A.contaId);
     assert.equal(linhas.length, 1);
     const a = linhas[0];
     assert.equal(a.ator_id, contas.A.usuarioId);
@@ -278,6 +275,6 @@ test('NFR-011 toda criação grava auditoria, sem dado pessoal nem placa', async
       assert.ok(!texto.includes(proibido), `auditoria vazou dado proibido: ${proibido}`);
     }
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });

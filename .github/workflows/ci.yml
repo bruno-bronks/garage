@@ -24,8 +24,15 @@ jobs:
         with:
           node-version: '24'
 
-      # A suíte não depende de node_modules: roda só com a biblioteca padrão.
-      # Por isso este job não instala nada e leva segundos.
+      # A suíte roda sem node_modules: o driver `pg` é importado TARDIAMENTE,
+      # então os testes que precisam dele PULAM em vez de explodir. Este job
+      # não instala nada e leva segundos. Quem roda o caminho PostgreSQL é o
+      # job `postgres` abaixo.
+      #
+      # Os 5 testes de GLB também pulam aqui: o acervo está em .gitignore
+      # (licença PENDENTE, repositório público), então num checkout limpo os
+      # arquivos não existem. Antes de 11/11/2026 eles FALHAVAM, e este job
+      # nunca podia ficar verde.
       - name: Rodar testes
         shell: bash
         run: |
@@ -77,6 +84,61 @@ jobs:
           if [ "$passou" -lt 300 ]; then
             echo "FALHA: contagem caiu para $passou; esperado ao menos 300."
             echo "Teste removido é achado, não ruído. Ver 37, seção 6."
+            exit 1
+          fi
+
+  postgres:
+    name: Suíte contra PostgreSQL (PG-04)
+    runs-on: ubuntu-latest
+    # Serviço gratuito no runner público; nenhum custo novo (39, orçamento zero).
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci-descartavel
+          POSTGRES_DB: garage
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      # Este job PRECISA de node_modules: é o caminho que usa o driver `pg`.
+      - run: npm ci --omit=optional
+
+      - name: Aplicar o schema com RLS
+        run: |
+          set -euo pipefail
+          PGPASSWORD=ci-descartavel psql -h 127.0.0.1 -U postgres -d garage             -v ON_ERROR_STOP=1 -f drizzle/pg/0001_core_f01.sql
+
+      - name: Rodar a suíte contra PostgreSQL
+        shell: bash
+        env:
+          GARAGE_MOTOR: pg
+          GARAGE_PG_URL: postgres://postgres:ci-descartavel@127.0.0.1:5432/garage
+        run: |
+          set -euo pipefail
+          node --test tests/*.test.mjs | tee saida-pg.txt
+
+          passou=$(grep -oP '^.\s*pass \K[0-9]+' saida-pg.txt | tail -1)
+          falhou=$(grep -oP '^.\s*fail \K[0-9]+' saida-pg.txt | tail -1)
+          pulados=$(grep -oP '^.\s*skipped \K[0-9]+' saida-pg.txt | tail -1)
+          echo "pg: pass=$passou fail=$falhou skipped=$pulados"
+
+          if [ -z "$passou" ] || [ "$falhou" -ne 0 ]; then
+            echo "FALHA: a suíte não passou contra PostgreSQL"
+            exit 1
+          fi
+          # Sem este piso, um erro que fizesse TUDO pular deixaria o job verde
+          # sem ter exercitado PostgreSQL nenhuma vez.
+          if [ "$passou" -lt 295 ]; then
+            echo "FALHA: só $passou passaram contra PostgreSQL; esperado >= 295."
+            echo "Suspeite de testes pulando em massa, não de regressão real."
             exit 1
           fi
 

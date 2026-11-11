@@ -9,7 +9,7 @@
 // utilizável a ninguém.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {criarBancoDeTeste, semearDuasContas} from './apoio/d1-sqlite.mjs';
+import {criarBanco, semearContas} from './apoio/banco.mjs';
 import {criarRepositorio} from '../lib/core/repositorio.mjs';
 import {criarLeitorDeSessao, NOME_COOKIE_SESSAO} from '../lib/core/sessao.mjs';
 
@@ -21,11 +21,12 @@ const AGORA = '2026-11-09T12:00:00.000Z';
 const DEPOIS = '2026-11-09T12:30:00.000Z';
 const MUITO_DEPOIS = '2026-12-09T12:00:00.000Z';
 
-function montar() {
-  const {db, sqlite, fechar} = criarBancoDeTeste();
-  const contas = semearDuasContas(sqlite, AGORA);
+async function montar() {
+  const banco = await criarBanco();
+  const {db} = banco;
+  const contas = await semearContas(banco, AGORA);
   const repo = criarRepositorio(db);
-  return {repo, sqlite, contas, fechar};
+  return {repo, banco, contas};
 }
 
 const pedirCom = token => new Request('https://garage.example/v1/me/tenants', {
@@ -33,33 +34,33 @@ const pedirCom = token => new Request('https://garage.example/v1/me/tenants', {
 });
 
 test('S-01 sessão válida autentica e devolve o usuário', async () => {
-  const {repo, fechar} = montar();
+  const {repo, banco} = await montar();
   try {
     const {token} = await repo.criarSessao({usuarioId: 'user-A', instante: AGORA, duracaoSegundos: 3600});
     assert.ok(typeof token === 'string' && token.length >= 32, 'token curto demais');
     const ler = criarLeitorDeSessao({repo, agora: () => DEPOIS});
     assert.deepEqual(await ler(pedirCom(token)), {usuarioId: 'user-A'});
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('S-02 o banco guarda só o HASH: vazar a tabela não entrega sessão', async () => {
-  const {repo, sqlite, fechar} = montar();
+  const {repo, banco} = await montar();
   try {
     const {token} = await repo.criarSessao({usuarioId: 'user-A', instante: AGORA, duracaoSegundos: 3600});
-    const linhas = sqlite.prepare('SELECT * FROM sessao').all();
+    const linhas = await banco.todas('SELECT * FROM sessao');
     assert.equal(linhas.length, 1);
     const texto = JSON.stringify(linhas[0]);
     assert.ok(!texto.includes(token), 'o token em claro foi gravado no banco');
     assert.match(linhas[0].token_hash, /^[0-9a-f]{64}$/);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('OB-07 revogação tem efeito IMEDIATO, sem janela de cache', async () => {
-  const {repo, fechar} = montar();
+  const {repo, banco} = await montar();
   try {
     const {token} = await repo.criarSessao({usuarioId: 'user-A', instante: AGORA, duracaoSegundos: 3600});
     const ler = criarLeitorDeSessao({repo, agora: () => DEPOIS});
@@ -68,12 +69,12 @@ test('OB-07 revogação tem efeito IMEDIATO, sem janela de cache', async () => {
     await repo.revogarSessao({token, instante: DEPOIS});
     assert.equal(await ler(pedirCom(token)), null, 'sessão revogada continuou valendo');
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('S-03 sessão expirada não autentica, mesmo sem revogação explícita', async () => {
-  const {repo, fechar} = montar();
+  const {repo, banco} = await montar();
   try {
     const {token} = await repo.criarSessao({usuarioId: 'user-A', instante: AGORA, duracaoSegundos: 60});
     assert.deepEqual(
@@ -85,24 +86,24 @@ test('S-03 sessão expirada não autentica, mesmo sem revogação explícita', a
       null,
     );
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('S-04 token desconhecido, cookie ausente e cookie vazio não autenticam', async () => {
-  const {repo, fechar} = montar();
+  const {repo, banco} = await montar();
   try {
     const ler = criarLeitorDeSessao({repo, agora: () => DEPOIS});
     assert.equal(await ler(pedirCom('token-que-nunca-existiu-0000000000')), null);
     assert.equal(await ler(pedirCom('')), null);
     assert.equal(await ler(new Request('https://garage.example/v1/me/tenants')), null);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('S-05 revogar todas as sessões de um usuário não atinge outro', async () => {
-  const {repo, fechar} = montar();
+  const {repo, banco} = await montar();
   try {
     const a1 = await repo.criarSessao({usuarioId: 'user-A', instante: AGORA, duracaoSegundos: 3600});
     const a2 = await repo.criarSessao({usuarioId: 'user-A', instante: AGORA, duracaoSegundos: 3600});
@@ -114,17 +115,16 @@ test('S-05 revogar todas as sessões de um usuário não atinge outro', async ()
     assert.equal(await ler(pedirCom(a2.token)), null);
     assert.deepEqual(await ler(pedirCom(b1.token)), {usuarioId: 'user-B'});
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('S-06 identidade NÃO é autorização: sessão de quem não tem membership entra e é barrado depois', async () => {
   // Distinção que o sistema precisa manter: autenticar diz quem é a pessoa;
   // quem decide o que ela pode é o membership, resolvido a cada requisição.
-  const {repo, sqlite, fechar} = montar();
+  const {repo, banco} = await montar();
   try {
-    sqlite.prepare('INSERT INTO usuario(id,email,nome,criado_em) VALUES(?,?,?,?)')
-      .run('user-sem-conta', 'sem@exemplo.test', 'Sem Conta', AGORA);
+    await banco.exec('INSERT INTO usuario(id,email,nome,criado_em) VALUES(?,?,?,?)', 'user-sem-conta', 'sem@exemplo.test', 'Sem Conta', AGORA);
     const {token} = await repo.criarSessao({
       usuarioId: 'user-sem-conta', instante: AGORA, duracaoSegundos: 3600,
     });
@@ -133,12 +133,12 @@ test('S-06 identidade NÃO é autorização: sessão de quem não tem membership
       'a sessão deveria autenticar: ela prova identidade, não permissão');
     assert.deepEqual(await repo.listarMembership({atorId: 'user-sem-conta'}), []);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('S-07 cookie com vários valores: só o da sessão é lido', async () => {
-  const {repo, fechar} = montar();
+  const {repo, banco} = await montar();
   try {
     const {token} = await repo.criarSessao({usuarioId: 'user-A', instante: AGORA, duracaoSegundos: 3600});
     const req = new Request('https://garage.example/v1/me/tenants', {
@@ -146,12 +146,12 @@ test('S-07 cookie com vários valores: só o da sessão é lido', async () => {
     });
     assert.deepEqual(await criarLeitorDeSessao({repo, agora: () => DEPOIS})(req), {usuarioId: 'user-A'});
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('S-08 dois tokens emitidos nunca colidem', async () => {
-  const {repo, fechar} = montar();
+  const {repo, banco} = await montar();
   try {
     const vistos = new Set();
     for (let i = 0; i < 50; i++) {
@@ -160,6 +160,6 @@ test('S-08 dois tokens emitidos nunca colidem', async () => {
       vistos.add(token);
     }
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });

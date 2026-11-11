@@ -8,16 +8,17 @@
 // `lib/olp-vault.mjs` confiam em `oai-authenticated-user-id` sem validar nada.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {criarBancoDeTeste, semearDuasContas} from './apoio/d1-sqlite.mjs';
+import {criarBanco, semearContas} from './apoio/banco.mjs';
 import {criarRepositorio} from '../lib/core/repositorio.mjs';
 import {criarRoteadorCore} from '../lib/core/rotas.mjs';
 
 const AGORA = '2026-11-09T12:00:00.000Z';
 const BASE = 'https://garage.example';
 
-function montar({identidade = 'user-A'} = {}) {
-  const {db, sqlite, fechar} = criarBancoDeTeste();
-  const contas = semearDuasContas(sqlite, AGORA);
+async function montar({identidade = 'user-A'} = {}) {
+  const banco = await criarBanco();
+  const {db} = banco;
+  const contas = await semearContas(banco, AGORA);
   const repo = criarRepositorio(db);
   const roteador = criarRoteadorCore({
     repo,
@@ -26,7 +27,7 @@ function montar({identidade = 'user-A'} = {}) {
     resolverIdentidade: async () => (identidade ? {usuarioId: identidade} : null),
     agora: () => AGORA,
   });
-  return {roteador, sqlite, contas, fechar};
+  return {roteador, banco, contas};
 }
 
 const pedir = (roteador, caminho, {metodo = 'GET', tenant, chave, ifMatch, corpo, cabecalhos = {}} = {}) => {
@@ -48,7 +49,7 @@ const criacao = (c, over = {}) => ({
 });
 
 test('R-01 sem identidade é 401, e o corpo não revela nada do recurso', async () => {
-  const {roteador, contas, fechar} = montar({identidade: null});
+  const {roteador, contas, banco} = await montar({identidade: null});
   try {
     const r = await pedir(roteador, '/v1/work-orders', {
       metodo: 'POST', tenant: contas.A.contaId, chave: 'k-'.padEnd(20, '1'),
@@ -58,14 +59,14 @@ test('R-01 sem identidade é 401, e o corpo não revela nada do recurso', async 
     const j = await r.json();
     assert.ok(j.code || j.error);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('F01-T03 cabeçalho de identidade do cliente é IGNORADO e removido', async () => {
   // Sem sessão, mas forjando exatamente os cabeçalhos que a hospedagem injeta
   // hoje. Se isto passar a 201, D-10 foi reintroduzido na borda nova.
-  const {roteador, contas, fechar} = montar({identidade: null});
+  const {roteador, contas, banco} = await montar({identidade: null});
   try {
     const r = await pedir(roteador, '/v1/work-orders', {
       metodo: 'POST', tenant: contas.A.contaId, chave: 'k-'.padEnd(20, '2'),
@@ -77,31 +78,31 @@ test('F01-T03 cabeçalho de identidade do cliente é IGNORADO e removido', async
     });
     assert.equal(r.status, 401, 'cabeçalho forjado foi aceito como identidade');
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('F01-T02 X-Tenant-Id de conta sem membership é 403, não 404 nem 201', async () => {
-  const {roteador, contas, fechar} = montar({identidade: 'user-A'});
+  const {roteador, contas, banco} = await montar({identidade: 'user-A'});
   try {
     const r = await pedir(roteador, '/v1/work-orders-list', {tenant: contas.B.contaId});
     assert.equal(r.status, 403);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('R-02 X-Tenant-Id ausente é 400', async () => {
-  const {roteador, fechar} = montar();
+  const {roteador, banco} = await montar();
   try {
     assert.equal((await pedir(roteador, '/v1/work-orders-list')).status, 400);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('R-03 criação devolve 201 com número, e Idempotency-Key é obrigatória', async () => {
-  const {roteador, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const semChave = await pedir(roteador, '/v1/work-orders', {
       metodo: 'POST', tenant: contas.A.contaId, corpo: criacao(contas.A),
@@ -122,12 +123,12 @@ test('R-03 criação devolve 201 com número, e Idempotency-Key é obrigatória'
     assert.equal(j.reportedReceivedAt, '2026-11-09T09:00:00.000Z');
     assert.equal(j.serverReceivedAt, AGORA);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('F01-T06 replay com a mesma chave e mesmo corpo cria UMA OS e repete a resposta', async () => {
-  const {roteador, sqlite, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const opts = {
       metodo: 'POST', tenant: contas.A.contaId, chave: 'chave-replay-000001',
@@ -139,15 +140,15 @@ test('F01-T06 replay com a mesma chave e mesmo corpo cria UMA OS e repete a resp
     assert.equal(a.status, 201);
     assert.equal(b.status, 201);
     assert.deepEqual(await a.json(), await b.json(), 'o replay devolveu resultado diferente');
-    const n = sqlite.prepare('SELECT COUNT(*) c FROM ordem_servico').get().c;
+    const n = (await banco.uma('SELECT COUNT(*) c FROM ordem_servico')).c;
     assert.equal(n, 1, 'o replay criou uma segunda OS');
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('F01-T07 mesma chave com corpo diferente é 409 e NÃO grava nada', async () => {
-  const {roteador, sqlite, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const chave = 'chave-conflito-0001';
     await pedir(roteador, '/v1/work-orders', {
@@ -158,16 +159,17 @@ test('F01-T07 mesma chave com corpo diferente é 409 e NÃO grava nada', async (
       corpo: criacao(contas.A, {complaint: 'Outra reclamação totalmente diferente'}),
     });
     assert.equal(r.status, 409);
-    assert.equal(sqlite.prepare('SELECT COUNT(*) c FROM ordem_servico').get().c, 1);
+    assert.equal((await banco.uma('SELECT COUNT(*) c FROM ordem_servico')).c, 1);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('R-04 a chave de idempotência é por conta: a mesma string não vaza entre contas', async () => {
-  const {db, sqlite, fechar: f2} = criarBancoDeTeste();
+  const banco = await criarBanco();
+  const {db} = banco;
   try {
-    const contas = semearDuasContas(sqlite, AGORA);
+    const contas = await semearContas(banco, AGORA);
     const repo = criarRepositorio(db);
     let quem = 'user-A';
     const rot = criarRoteadorCore({
@@ -183,14 +185,14 @@ test('R-04 a chave de idempotência é por conta: a mesma string não vaza entre
     });
     assert.equal(a.status, 201);
     assert.equal(b.status, 201, 'a chave de outra conta bloqueou a criação');
-    assert.equal(sqlite.prepare('SELECT COUNT(*) c FROM ordem_servico').get().c, 2);
+    assert.equal((await banco.uma('SELECT COUNT(*) c FROM ordem_servico')).c, 2);
   } finally {
-    f2();
+    await banco.fechar();
   }
 });
 
 test('F01-T01 GET de OS de outra conta é 404, igual a inexistente', async () => {
-  const {roteador, contas, fechar} = montar({identidade: 'user-B'});
+  const {roteador, contas, banco} = await montar({identidade: 'user-B'});
   try {
     const criada = await (await pedir(roteador, '/v1/work-orders', {
       metodo: 'POST', tenant: contas.B.contaId, chave: 'chave-da-conta-b01',
@@ -198,9 +200,10 @@ test('F01-T01 GET de OS de outra conta é 404, igual a inexistente', async () =>
     })).json();
 
     // agora como user-A, pedindo a OS da conta B
-    const {db, sqlite, fechar: f2} = criarBancoDeTeste();
+    const banco = await criarBanco();
+    const {db} = banco;
     try {
-      semearDuasContas(sqlite, AGORA);
+      await semearContas(banco, AGORA);
       const rot = criarRoteadorCore({
         repo: criarRepositorio(db),
         resolverIdentidade: async () => ({usuarioId: 'user-A'}), agora: () => AGORA,
@@ -211,15 +214,15 @@ test('F01-T01 GET de OS de outra conta é 404, igual a inexistente', async () =>
       assert.equal(nunca.status, 404);
       assert.deepEqual(await alheia.json(), await nunca.json(), 'as respostas diferem e revelam existência');
     } finally {
-      f2();
+      await banco.fechar();
     }
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('D-02 comando sem If-Match é 428; com If-Match divergente é 412', async () => {
-  const {roteador, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const os = await (await pedir(roteador, '/v1/work-orders', {
       metodo: 'POST', tenant: contas.A.contaId, chave: 'chave-comando-0001',
@@ -246,12 +249,12 @@ test('D-02 comando sem If-Match é 428; com If-Match divergente é 412', async (
     const j = await ok.json();
     assert.equal(j.outcome, 'applied');
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('R-05 comando desconhecido é 400 e não altera nada', async () => {
-  const {roteador, sqlite, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const os = await (await pedir(roteador, '/v1/work-orders', {
       metodo: 'POST', tenant: contas.A.contaId, chave: 'chave-cmd-ruim0001',
@@ -262,14 +265,14 @@ test('R-05 comando desconhecido é 400 e não altera nada', async () => {
       ifMatch: os.etag, corpo: {command: 'DropDatabase'},
     });
     assert.equal(r.status, 400);
-    assert.equal(sqlite.prepare('SELECT revisao FROM ordem_servico WHERE id = ?').get(os.id).revisao, 1);
+    assert.equal((await banco.uma('SELECT revisao FROM ordem_servico WHERE id = ?', os.id)).revisao, 1);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('R-06 GET /v1/me/tenants não aceita X-Tenant-Id e lista só o membership real', async () => {
-  const {roteador, fechar} = montar({identidade: 'user-A'});
+  const {roteador, banco} = await montar({identidade: 'user-A'});
   try {
     const r = await pedir(roteador, '/v1/me/tenants');
     assert.equal(r.status, 200);
@@ -278,12 +281,12 @@ test('R-06 GET /v1/me/tenants não aceita X-Tenant-Id e lista só o membership r
     assert.equal(j.items[0].tenantId, 'conta-A');
     assert.equal(j.items[0].role, 'gestor');
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('R-07 listagem traz só a conta do ator e aceita filtro de status', async () => {
-  const {roteador, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     await pedir(roteador, '/v1/work-orders', {
       metodo: 'POST', tenant: contas.A.contaId, chave: 'chave-lista-000001',
@@ -296,7 +299,7 @@ test('R-07 listagem traz só a conta do ator e aceita filtro de status', async (
     const vazio = await pedir(roteador, '/v1/work-orders-list?status=delivered', {tenant: contas.A.contaId});
     assert.equal((await vazio.json()).items.length, 0);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
@@ -305,7 +308,7 @@ test('R-10 conflito de constraint NÃO vaza nome de tabela nem coluna ao cliente
   // "D1_ERROR: UNIQUE constraint failed: visita.conta_id, visita.placa:
   // SQLITE_CONSTRAINT" direto para o navegador, desenhando o schema para quem
   // estivesse olhando. O diagnóstico é do servidor; o cliente recebe domínio.
-  const {roteador, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     await pedir(roteador, '/v1/work-orders', {
       metodo: 'POST', tenant: contas.A.contaId, chave: 'chave-vazamento-001',
@@ -329,28 +332,28 @@ test('R-10 conflito de constraint NÃO vaza nome de tabela nem coluna ao cliente
     assert.equal(j.code, 'PLATE_HAS_ACTIVE_VISIT');
     assert.match(j.error, /placa/i, 'a mensagem não diz ao operador o que houve');
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('R-08 rota desconhecida é 404 e método errado é 405', async () => {
-  const {roteador, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     assert.equal((await pedir(roteador, '/v1/nao-existe', {tenant: contas.A.contaId})).status, 404);
     assert.equal((await pedir(roteador, '/v1/work-orders', {tenant: contas.A.contaId})).status, 405);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('R-09 toda resposta tem no-store e nosniff', async () => {
-  const {roteador, fechar} = montar();
+  const {roteador, banco} = await montar();
   try {
     const r = await pedir(roteador, '/v1/me/tenants');
     assert.equal(r.headers.get('Cache-Control'), 'no-store');
     assert.equal(r.headers.get('X-Content-Type-Options'), 'nosniff');
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
@@ -377,7 +380,7 @@ const corpoPin = {
 test('R-11 segunda OS da visita entra pela rota, do outro tipo', async () => {
   // ADR-012: uma visita comporta até duas OS, uma de cada tipo. É a regra que
   // separa "o carro está na oficina" de "quantos serviços ele tem".
-  const {roteador, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const os1 = await abrirVisita(roteador, contas);
     const r = await pedir(roteador, `/v1/visits/${os1.visitId}/work-orders`, {
@@ -391,12 +394,12 @@ test('R-11 segunda OS da visita entra pela rota, do outro tipo', async () => {
     assert.match(os2.number, /^PIN\d{9}$/);
     assert.notEqual(os2.id, os1.id);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('R-12 OS repetida do mesmo tipo na visita é 409 de domínio, sem schema no corpo', async () => {
-  const {roteador, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const os1 = await abrirVisita(roteador, contas);
     const r = await pedir(roteador, `/v1/visits/${os1.visitId}/work-orders`, {
@@ -410,12 +413,12 @@ test('R-12 OS repetida do mesmo tipo na visita é 409 de domínio, sem schema no
       assert.ok(!texto.includes(vazamento), `vazou "${vazamento}": ${texto}`);
     }
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('R-13 visita de outra conta não aceita OS: 404, igual a inexistente', async () => {
-  const {roteador, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const os1 = await abrirVisita(roteador, contas);
     // user-A pedindo na conta-B, onde não tem membership: 403 antes de tudo.
@@ -431,13 +434,13 @@ test('R-13 visita de outra conta não aceita OS: 404, igual a inexistente', asyn
     });
     assert.equal(inexistente.status, 404);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('R-14 encerrar visita com OS aberta não encerra, e diz quantas seguram', async () => {
   // OB-12: a saída é da VISITA, não da OS. Uma OS aberta segura o veículo.
-  const {roteador, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const os1 = await abrirVisita(roteador, contas);
     const r = await pedir(roteador, `/v1/visits/${os1.visitId}/close`, {
@@ -446,12 +449,12 @@ test('R-14 encerrar visita com OS aberta não encerra, e diz quantas seguram', a
     assert.equal(r.status, 200);
     assert.deepEqual(await r.json(), {visitId: os1.visitId, closed: false, openOrders: 1});
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('R-15 entregue tudo, a visita encerra e a placa volta a aceitar visita nova', async () => {
-  const {roteador, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const os1 = await abrirVisita(roteador, contas);
 
@@ -479,12 +482,12 @@ test('R-15 entregue tudo, a visita encerra e a placa volta a aceitar visita nova
     assert.equal(nova.status, 201, await nova.clone().text());
     assert.notEqual((await nova.json()).visitId, os1.visitId);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
 
 test('R-16 encerrar duas vezes é inofensivo; sem tenant é 400', async () => {
-  const {roteador, contas, fechar} = montar();
+  const {roteador, contas, banco} = await montar();
   try {
     const os1 = await abrirVisita(roteador, contas);
     const uma = await pedir(roteador, `/v1/visits/${os1.visitId}/close`, {
@@ -498,6 +501,6 @@ test('R-16 encerrar duas vezes é inofensivo; sem tenant é 400', async () => {
     const semTenant = await pedir(roteador, `/v1/visits/${os1.visitId}/close`, {metodo: 'POST'});
     assert.equal(semTenant.status, 400);
   } finally {
-    fechar();
+    await banco.fechar();
   }
 });
