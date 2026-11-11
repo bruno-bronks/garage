@@ -62,6 +62,35 @@ Se Q5 responder que não haverá orçamento algum para banco de dados, **ADR-010
 | OB-08 | Teste que prove que `actorId` e `tenantId` enviados pelo cliente são ignorados (F01-T02) | G07 |
 | OB-09 | Runbook de recadastro das chaves de API e descarte de `integration_secrets` | G09 |
 
+## Nota de 11/11/2026 — Zitadel visto, avaliado e NÃO adotado
+
+Ao inspecionar a VPS para a `adr/ADR-015`, apareceu um provedor de identidade
+próprio já em operação: `auth.bronks.ia.br`, servindo Zitadel em
+`127.0.0.1:30082`. Isso atende, em tese, o gatilho que esta ADR escreveu — "se
+toda pessoa da oficina precisar de conta no provedor escolhido não servir na
+prática".
+
+**Avaliado e descartado, por falta de requisito.** `AGENTS.md`: *"não implantar
+[...] apenas porque constam deste pacote. Justificar com requisito, ADR,
+operação e teste."* Disponibilidade não é justificativa.
+
+| | Google (em uso) | Zitadel |
+|---|---|---|
+| Estado | Exercitado ponta a ponta: login real, sessão em banco, membership resolvido | Nunca exercitado com este sistema |
+| Indisponibilidade | Do provedor | **Do responsável**, que já opera dezesseis serviços nessa VPS |
+| Requisito que resolveria | — | Nenhum relatado |
+
+Trocar um caminho de autenticação verificado por outro não exercitado, para
+resolver um problema que ninguém relatou, é churn e não melhoria.
+
+**Volta à mesa quando qualquer um ocorrer:** alguém da oficina não tiver ou não
+quiser conta Google (o gatilho literal acima); houver decisão declarada de que
+o login não deve passar pelo Google, por privacidade; ou o Zitadel já for o
+provedor dos demais sistemas e manter dois passar a pesar na operação.
+
+Nada no mecanismo mudaria: Auth.js, OIDC, sessão com estado e revogação
+imediata seguem valendo. Mudaria o `issuer` — uma variável de ambiente.
+
 ## O que esta ADR não decide
 
 Hospedagem, região e orçamento (Q5). Se a oficina terá login por Google, por e-mail, ou ambos — é escolha de quem opera, não de arquitetura. Política de autorização remota do cliente final (decisão nº 5 de `31`); esta ADR trata de quem trabalha na oficina, não do cliente que autoriza orçamento à distância.

@@ -121,6 +121,35 @@ sudo nginx -T | grep -n 'garage.bronks.ia.br'      # esperado: nada
 curl -sI https://127.0.0.1/panel/ --resolve ...    # ou leia a saída acima
 ```
 
+#### Resultado do passo 0, executado em 11/11/2026
+
+Rodado na `2.25.140.67` (`srv1709752`). Fatos, não suposições:
+
+| Verificação | Resultado |
+|---|---|
+| Algum vhost declara `garage.bronks.ia.br`? | **Não.** Nenhuma colisão |
+| Porta 8787 em uso? | **Não.** Ocupadas: 8088, 8099, 8090, 8080, 8443, 8777, 18000, 5005, 3000, 3002, 3010, 3100, 1880, 30080/82/83 |
+| Existe `default_server`? | **Não** em nenhum bloco |
+| Quantos vhosts já existem? | ~16 (ar-xr, auth, bianca, biancantunes, brasileirao2026, bronks, grafana.hacc, hacc, leao, ligas, marcenaria, maya + homolog, nodered.hacc, sdr, sistema3d, temvaga) |
+
+**O mistério do `/panel/` está resolvido, e o do certificado junto.** Sem
+`default_server`, o nginx usa o **primeiro bloco** para hostname que não casa.
+O primeiro é o `ar-xr` (linha 203 da configuração concatenada). Então
+`garage.bronks.ia.br` caía no `ar-xr` — daí o `CN=ar-xr.bronks.ia.br` e o
+`302 → /panel/`. O `/panel/` é do `ar-xr`. Assim que o vhost do garage existir
+com certificado próprio, isso se resolve sozinho.
+
+Correção de registro: em 10/11 atribuí o certificado estranho inteiramente à
+VPN. A VPN explicava o **emissor** (CA corporativa re-assinando); não explicava
+o **nome**, que era real e eu deixei passar.
+
+**Observação de operação, não de configuração:** as portas 30080–30083 são
+faixa de NodePort — há Kubernetes nessa VPS. O doc `39` mantém Kubernetes fora
+de escopo *para este projeto*. Mas deixa de ser verdade que o alvo seja "uma
+VPS simples": ela hospeda dezesseis serviços, incluindo Grafana e Node-RED. O
+custo operacional que a `adr/ADR-014` registrou como recaindo sobre uma pessoa
+só é maior do que eu estimei quando a escrevi.
+
 **Se algum vhost já declarar `garage.bronks.ia.br`, pare e me diga.** O
 `deploy/nginx/garage.conf` foi escrito para ser aditivo — sem `default_server`,
 sem diretiva global, sem `location` que capture outro domínio — mas aditivo por
