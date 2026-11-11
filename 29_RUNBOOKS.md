@@ -80,6 +80,30 @@ Arquivos em `deploy/`. **Nada aqui foi aplicado por mim:** `AGENTS.md` diz que
 este pacote não autoriza deploy. O que segue é o procedimento, na ordem em que
 cada passo pode ser verificado antes do seguinte.
 
+### ⚠ ONDE CADA COMANDO RODA
+
+**Todo bloco abaixo roda DENTRO DA VPS, por SSH.** Nenhum deles funciona no
+PowerShell do Windows: `grep`, `nginx`, `systemctl`, `certbot` e `psql` não
+existem lá.
+
+Aconteceu em 11/11/2026: os comandos do passo 0 foram colados no PowerShell e
+responderam *"O termo 'grep' não é reconhecido"*. O erro foi de quem escreveu o
+runbook sem marcar a fronteira, não de quem o seguiu.
+
+Entre na VPS primeiro, e só então siga:
+
+```powershell
+# NO SEU WINDOWS — só esta linha:
+ssh usuario@2.25.140.67
+```
+
+A partir daqui, o prompt é o da VPS (Linux). Se você vê `PS C:\...>`, **está no
+lugar errado**.
+
+Duas coisas que valem para toda a seção:
+- Comandos com `sudo` pedem senha do servidor. Ela não passa por mim.
+- Se algum passo falhar, **pare**. Nenhum passo depende de "tentar o próximo".
+
 ### Passo 0 — descobrir o que JÁ roda no servidor (faça isto primeiro)
 
 A `2.25.140.67` hospeda outro projeto. O certificado observado lá é
