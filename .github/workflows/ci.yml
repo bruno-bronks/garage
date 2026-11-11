@@ -178,12 +178,16 @@ jobs:
           set -uo pipefail
           # A aspa depois do separador é obrigatória no padrão. Sem ela, um
           # `const firstToken = initializationTokens[0]` vira falso positivo.
+          #
+          # `.ps1` e `.sql` entraram em 11/11/2026: a varredura não os cobria, e
+          # os dois scripts operacionais do projeto são PowerShell. Um controle
+          # que não olha onde a credencial provavelmente estaria não é controle.
           # tests/ sai porque suas fixtures são declaradamente falsas
           # ('test-key-not-real'); public/vendor/ sai por ser código de terceiro.
           padrao='(api[_-]?key|secret|token|password|senha|bearer)["'"'"'`]?[[:space:]]*[:=][[:space:]]*["'"'"'`][A-Za-z0-9_/+=-]{16,}'
           achados=$(grep -rniE "$padrao" \
             --include='*.ts' --include='*.tsx' --include='*.mjs' --include='*.js' \
-            --include='*.json' --include='*.md' --include='*.yml' --include='*.sh' \
+            --include='*.json' --include='*.md' --include='*.yml' --include='*.sh'             --include='*.ps1' --include='*.sql' \
             . 2>/dev/null \
             | grep -v node_modules \
             | grep -v package-lock.json \

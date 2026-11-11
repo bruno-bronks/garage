@@ -45,3 +45,31 @@ Restaurar banco e objetos em ambiente isolado; validar chaves de criptografia, h
 Suspender marcação precisa se motor/revisão/transform não coincidirem ou tracking cair. Voltar a esquema ilustrativo identificado; registrar asset/modelo/dispositivo e captura de teste consentida. Validar capô/teto/geometria/materiais antes de atribuir o problema à câmera. Não usar overlay para decisão de alta tensão ou reparo crítico sem validação aplicável.
 
 Cada execução de runbook guarda owner, instante, IDs de correlação, resultado e ação preventiva. Estes runbooks são drafts; devem ser exercitados no staging antes de serem considerados operacionais.
+
+## Rodar o caminho PostgreSQL localmente (`adr/ADR-014`)
+
+Acrescentado em 11/11/2026, junto com `scripts/pg-local.ps1`.
+
+```powershell
+.\scripts\pg-local.ps1              # sobe, aplica o schema, imprime a URL
+.\scripts\pg-local.ps1 -ComTestes   # idem, e roda a suite em modo pg
+.\scripts\pg-local.ps1 -Remover     # apaga o conteiner
+```
+
+O script existe pelo mesmo motivo de `migrar-local.ps1`: em 10/11/2026 a
+migration `0003` ficou para tras porque o procedimento morava na cabeca de
+alguem, e o login OIDC morreu com `no such table: sessao`. Procedimento que se
+repete vira script, senao volta como defeito.
+
+Tres coisas que ele faz e que valem saber:
+
+- **Escolhe a porta.** 5432 e 5433 costumam estar ocupadas por outros projetos
+  nesta maquina; a busca comeca em 5434.
+- **Escuta so em `127.0.0.1`** (OB-31). Banco de teste com porta aberta e a
+  mesma classe de erro que OB-31 existe para impedir na VPS.
+- **Confere `FORCE ROW LEVEL SECURITY` toda vez.** Nao e enfeite: sem o FORCE o
+  RLS fica escrito e INATIVO para o dono da tabela, e os testes passariam com a
+  protecao desligada. E a armadilha de OB-27, verificada a cada execucao.
+
+Sem o banco de pe, os 14 testes de PostgreSQL **pulam** — nao sao aprovados.
+`node --test` conta `skipped` separado de `pass`.
