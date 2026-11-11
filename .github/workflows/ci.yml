@@ -44,8 +44,8 @@ jobs:
           # Por isso aqui se fixa o glob E se confere a contagem.
           arquivos=$(ls tests/*.test.mjs | wc -l)
           echo "arquivos de teste: $arquivos"
-          if [ "$arquivos" -lt 30 ]; then
-            echo "FALHA: esperados ao menos 30 arquivos de teste, achados $arquivos"
+          if [ "$arquivos" -lt 31 ]; then
+            echo "FALHA: esperados ao menos 31 arquivos de teste, achados $arquivos"
             exit 1
           fi
 
@@ -77,6 +77,7 @@ jobs:
           #
           # Num checkout limpo do GitHub Actions passam 295 e PULAM 19:
           #   5  testes de GLB  — acervo em .gitignore (licenca PENDENTE em 34)
+          # Os 9 do servidor Node (OB-33) rodam em ambos: so usam node:http.
           #   7  repositorio-postgres — exigem o driver `pg`, nao instalado aqui
           #   7  rls-postgres        — idem
           # Quem roda esses 14 e o job `postgres` abaixo, com npm ci e servico.
@@ -85,8 +86,8 @@ jobs:
           # NAO em 314: um piso que o job nao alcanca deixa o CI vermelho para
           # sempre, e um CI que nunca passa e um CI que ninguem le — foi
           # exatamente o que aconteceu aqui ate 11/11/2026.
-          if [ "$passou" -lt 290 ]; then
-            echo "FALHA: contagem caiu para $passou; esperado ao menos 290."
+          if [ "$passou" -lt 299 ]; then
+            echo "FALHA: contagem caiu para $passou; esperado ao menos 299."
             echo "Teste removido e achado, nao ruido. Ver 37, secao 6."
             exit 1
           fi
@@ -141,8 +142,8 @@ jobs:
           # Sem este piso, um erro que fizesse TUDO pular deixaria o job verde
           # sem ter exercitado PostgreSQL nenhuma vez. Os 5 testes de GLB pulam
           # aqui tambem (acervo em .gitignore), entao o alvo e 309, nao 314.
-          if [ "$passou" -lt 305 ]; then
-            echo "FALHA: só $passou passaram contra PostgreSQL; esperado >= 305."
+          if [ "$passou" -lt 314 ]; then
+            echo "FALHA: só $passou passaram contra PostgreSQL; esperado >= 314."
             echo "Suspeite de testes pulando em massa, não de regressão real."
             exit 1
           fi
