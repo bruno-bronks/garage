@@ -1,6 +1,13 @@
 # ADR-013 — Orçamento zero: D1 passa a ser a autoridade; isolamento de tenant sem RLS
 
-Status: **PROPOSTO.** Responde Q5 ("no momento orçamento 0"). **Substitui `adr/ADR-010`**, **emenda `adr/ADR-011`** e **contradiz `adr/ADR-002`**, que precisa de revisão formal. Confirma `adr/ADR-012`, não vetada.
+> **SUBSTITUIDA EM 10/11/2026 por `adr/ADR-014`**, no que toca ao motor de banco.
+> O gatilho de reabertura escrito abaixo foi atendido em substancia: existe
+> infraestrutura paga disponivel (VPS). PostgreSQL auto-hospedado volta a ser a
+> autoridade e o RLS volta junto. O que esta ADR registrou como perda de
+> seguranca deixa de valer; o que ela registrou como controle compensatorio
+> **continua obrigatorio**. Identidade (ADR-011) e visita/OS (ADR-012) nao mudam.
+
+Status: **PROPOSTO, SUBSTITUIDA.** Responde Q5 ("no momento orçamento 0"). **Substitui `adr/ADR-010`**, **emenda `adr/ADR-011`** e **contradiz `adr/ADR-002`**, que precisa de revisão formal. Confirma `adr/ADR-012`, não vetada.
 
 Data: 09/11/2026. Relaciona-se a Q5, D-11, L-08, FR-001, INV-02, `20_DADOS_E_SINCRONIZACAO.md`.
 
