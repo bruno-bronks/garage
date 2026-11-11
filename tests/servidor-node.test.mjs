@@ -223,3 +223,31 @@ test('SN-09 sem confiar no proxy, cabeçalho de esquema do cliente é ignorado',
     await s.fechar();
   }
 });
+
+test('SN-10 runtime sem getSetCookie falha ALTO, nunca descarta cookie calado', async () => {
+  // A primeira versão deste adaptador caía para `[]` quando o método não
+  // existia — e aí TODOS os Set-Cookie sumiam. O login responderia 302 sem
+  // cookie, e o sintoma seria "entrei e continuo deslogado", sem erro nenhum.
+  //
+  // Um 500 ruidoso é melhor que uma sessão que não existe: o primeiro aparece
+  // no log, o segundo vira chamado de suporte sem pista.
+  const s = await subir(async () => {
+    const h = new Headers();
+    h.append('Set-Cookie', '__Host-garage_sessao=abc; HttpOnly; Secure; Path=/');
+    const resposta = new Response(null, {status: 302, headers: h});
+    // O patch tem de ser NA RESPOSTA, não no `Headers` passado: o construtor
+    // de `Response` copia os cabeçalhos para um objeto novo, e mexer no
+    // original não alcança o que o adaptador vai ler. (A primeira versão
+    // deste teste errava exatamente aqui e passava sem provar nada.)
+    Object.defineProperty(resposta.headers, 'getSetCookie',
+      {value: undefined, configurable: true});
+    return resposta;
+  }, {registrar: () => {}});
+  try {
+    const r = await pedirCru(s.porta);
+    assert.equal(r.status, 500, 'deixou passar uma resposta cujos cookies seriam perdidos');
+    assert.equal(r.cabecalhos['set-cookie'], undefined);
+  } finally {
+    await s.fechar();
+  }
+});

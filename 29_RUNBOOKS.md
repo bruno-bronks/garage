@@ -155,6 +155,36 @@ só é maior do que eu estimei quando a escrevi.
 sem diretiva global, sem `location` que capture outro domínio — mas aditivo por
 construção não substitui conferir.
 
+### Passo 0.5 — pré-requisitos, medidos em 11/11/2026
+
+Na `2.25.140.67` (`srv1709752`):
+
+| | Encontrado | Veredito |
+|---|---|---|
+| PostgreSQL | **16.15**, ativo | Serve. O schema e os 7 testes de RLS foram reexecutados contra um 16-alpine: idênticos ao 17 |
+| Banco `garage` | não existe | Sem colisão |
+| Node | **18.19.1** | **Serve para produção** — ver abaixo |
+| certbot | 2.9.0 | Serve |
+| Disco | 22 GB livres, 78% usado | Apertado. Confira o tamanho do primeiro dump antes de manter a retenção de 14 dias |
+| Porta 8787 | livre (`ss`) | Serve |
+
+**Sobre o Node 18.19.1:** o `package.json` pede `>=22.13.0`, e eu teria
+repetido isso como impedimento. **Não é.** Verificado nessa versão exata:
+`getSetCookie`, `structuredClone`, `crypto.subtle` e `Request`/`Response`
+existem. Falta só `node:sqlite`, que é usado pelo **duplo de teste** e não
+roda em produção.
+
+**Mesmo assim, suba para o Node 22 LTS.** O motivo não é funcional: o Node 18
+está em fim de vida desde abril de 2025, sem correções de segurança — num
+processo exposto à internet que trata autenticação. É postura, e a distinção
+entre "não funciona" e "não deveria" precisa ficar clara.
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt-get install -y nodejs
+node --version      # v22.x
+```
+
 ### Passo 1 — usuário do banco com o papel certo
 
 ```bash
