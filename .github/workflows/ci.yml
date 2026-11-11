@@ -37,8 +37,8 @@ jobs:
           # Por isso aqui se fixa o glob E se confere a contagem.
           arquivos=$(ls tests/*.test.mjs | wc -l)
           echo "arquivos de teste: $arquivos"
-          if [ "$arquivos" -lt 29 ]; then
-            echo "FALHA: esperados ao menos 29 arquivos de teste, achados $arquivos"
+          if [ "$arquivos" -lt 30 ]; then
+            echo "FALHA: esperados ao menos 30 arquivos de teste, achados $arquivos"
             exit 1
           fi
 
@@ -69,7 +69,8 @@ jobs:
           # 149 da baseline herdada + 17 de caracterização (37, seção 6)
           # + 11 numeração, 12 isolamento, 14 ciclo de vida, 22 rotas, 8 de
           # identidade, 9 de sessão, 11 de OIDC e 6 de recepção da F-01, mais
-          # 16 do roteador de modelos e 14 do adaptador, mais 11 do adaptador PostgreSQL = 300; +6 de RLS que SO contam onde houver
+          # 16 do roteador de modelos e 14 do adaptador, mais 11 do adaptador PostgreSQL = 300; +6 de RLS e +7 do repositorio
+          # contra PostgreSQL, que SO contam onde houver
           # PostgreSQL de verdade. Onde nao houver eles sao PULADOS, nao aprovados,
           # e por isso o piso segue 300: um pulo nunca pode fechar o piso. Subir este piso a cada fatia: piso
           # defasado deixa remover testes sem o CI notar.
