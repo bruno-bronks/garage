@@ -37,8 +37,8 @@ jobs:
           # Por isso aqui se fixa o glob E se confere a contagem.
           arquivos=$(ls tests/*.test.mjs | wc -l)
           echo "arquivos de teste: $arquivos"
-          if [ "$arquivos" -lt 28 ]; then
-            echo "FALHA: esperados ao menos 28 arquivos de teste, achados $arquivos"
+          if [ "$arquivos" -lt 29 ]; then
+            echo "FALHA: esperados ao menos 29 arquivos de teste, achados $arquivos"
             exit 1
           fi
 
@@ -56,10 +56,22 @@ jobs:
             echo "FALHA: $falhou teste(s) falhando"
             exit 1
           fi
+
+          # `not_run` nunca vira `passed` por inferencia (AGENTS.md). Testes
+          # pulados sao LISTADOS em voz alta: sem PostgreSQL, PG-01..PG-03 nao
+          # rodam, e quem le o log precisa ver isso em vez de supor cobertura.
+          pulados=$(grep -oP '^.\s*skipped \K[0-9]+' saida.txt | tail -1)
+          echo "pulados=$pulados"
+          if [ -n "$pulados" ] && [ "$pulados" -ne 0 ]; then
+            echo "AVISO: $pulados teste(s) PULADOS - nao conte como cobertura:"
+            grep -E '^.\s*-|# .*not_run|# .*indisponivel' saida.txt | head -20 || true
+          fi
           # 149 da baseline herdada + 17 de caracterização (37, seção 6)
           # + 11 numeração, 12 isolamento, 14 ciclo de vida, 22 rotas, 8 de
           # identidade, 9 de sessão, 11 de OIDC e 6 de recepção da F-01, mais
-          # 16 do roteador de modelos e 14 do adaptador, mais 11 do adaptador PostgreSQL = 300. Subir este piso a cada fatia: piso
+          # 16 do roteador de modelos e 14 do adaptador, mais 11 do adaptador PostgreSQL = 300; +6 de RLS que SO contam onde houver
+          # PostgreSQL de verdade. Onde nao houver eles sao PULADOS, nao aprovados,
+          # e por isso o piso segue 300: um pulo nunca pode fechar o piso. Subir este piso a cada fatia: piso
           # defasado deixa remover testes sem o CI notar.
           if [ "$passou" -lt 300 ]; then
             echo "FALHA: contagem caiu para $passou; esperado ao menos 300."
