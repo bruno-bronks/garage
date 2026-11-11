@@ -73,3 +73,137 @@ Tres coisas que ele faz e que valem saber:
 
 Sem o banco de pe, os 14 testes de PostgreSQL **pulam** — nao sao aprovados.
 `node --test` conta `skipped` separado de `pass`.
+
+## Implantar na VPS (`adr/ADR-015`) — procedimento, NÃO executado
+
+Arquivos em `deploy/`. **Nada aqui foi aplicado por mim:** `AGENTS.md` diz que
+este pacote não autoriza deploy. O que segue é o procedimento, na ordem em que
+cada passo pode ser verificado antes do seguinte.
+
+### Passo 0 — descobrir o que JÁ roda no servidor (faça isto primeiro)
+
+A `2.25.140.67` hospeda outro projeto. O certificado observado lá é
+`CN=ar-xr.bronks.ia.br`, e há algo servido em `/panel/` que **não foi
+identificado com certeza**. Então:
+
+```bash
+# Lista TODOS os vhosts, raízes e portas que o nginx já serve
+sudo nginx -T | grep -nE 'server_name|listen |root |proxy_pass' | less
+
+# Alguém já reivindica o domínio do garage?
+sudo nginx -T | grep -n 'garage.bronks.ia.br'      # esperado: nada
+
+# O que responde em /panel/ ?
+curl -sI https://127.0.0.1/panel/ --resolve ...    # ou leia a saída acima
+```
+
+**Se algum vhost já declarar `garage.bronks.ia.br`, pare e me diga.** O
+`deploy/nginx/garage.conf` foi escrito para ser aditivo — sem `default_server`,
+sem diretiva global, sem `location` que capture outro domínio — mas aditivo por
+construção não substitui conferir.
+
+### Passo 1 — usuário do banco com o papel certo
+
+```bash
+sudo -u postgres psql -c "CREATE USER garage_app LOGIN PASSWORD '...';"
+sudo -u postgres psql -d garage -f drizzle/pg/0001_core_f01.sql
+```
+
+**`garage_app` NÃO pode ser dono da tabela nem superusuário.** O PostgreSQL
+ignora o RLS para superusuário e, sem `FORCE`, para o dono — conectar assim
+deixa a política escrita no esquema e **inativa**, com todos os testes verdes.
+É a armadilha de OB-27, e `tests/rls-postgres.test.mjs` (PG-02) a demonstra.
+
+Confira na própria VPS, antes de seguir:
+
+```sql
+SELECT count(*) FROM pg_class
+ WHERE relkind='r' AND relrowsecurity AND NOT relforcerowsecurity;   -- 0
+SELECT rolsuper FROM pg_roles WHERE rolname='garage_app';            -- f
+```
+
+### Passo 2 — ambiente
+
+```bash
+sudo mkdir -p /etc/garage
+sudo install -o root -g garage -m 0640 deploy/garage.env.exemplo /etc/garage/garage.env
+sudo nano /etc/garage/garage.env     # preencher; NENHUM valor passa por mim
+```
+
+Comece com `CORE_F01_ENABLED=0`. P3 pede implantação atrás de flag, e **ligar é
+um ato separado de implantar**.
+
+### Passo 3 — processo
+
+```bash
+sudo cp deploy/systemd/garage.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now garage
+journalctl -u garage -n 20
+```
+
+O banner diz, em uma linha, o que está ligado. Flag silenciosa vira incidente
+de madrugada.
+
+### Passo 4 — nginx, em duas etapas
+
+**Não habilite o bloco HTTPS antes de o certificado existir** — sem os arquivos
+do certbot, o nginx recusa carregar e você derruba o que já estava no ar.
+
+```bash
+# 4a. só o bloco HTTP, para o desafio do certbot
+sudo cp deploy/nginx/garage.conf /etc/nginx/sites-available/garage
+sudo nano /etc/nginx/sites-available/garage      # comente o bloco 443 por ora
+sudo ln -s /etc/nginx/sites-available/garage /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+
+# 4b. certificado (OB-30)
+sudo certbot certonly --webroot -w /var/www/certbot   -d garage.bronks.ia.br -d www.garage.bronks.ia.br
+
+# 4c. descomente o bloco 443
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+**Depois de cada `reload`, confirme que o vizinho continua vivo:**
+
+```bash
+curl -sI https://ar-xr.bronks.ia.br | head -1
+```
+
+### Passo 5 — OIDC (OB-36)
+
+No console do Google, o `redirect_uri` autorizado precisa ser **idêntico** a:
+
+```
+https://www.garage.bronks.ia.br/v1/auth/callback/google
+```
+
+IP nu não serve: o cookie `__Host-` exige `Secure`.
+
+### Passo 6 — backup, e só então ligar a flag
+
+```bash
+sudo cp deploy/backup/garage-backup.sh /usr/local/bin/
+sudo DESTINO_REMOTO=... /usr/local/bin/garage-backup.sh
+```
+
+O script **restaura o backup num banco descartável e confere** tabelas,
+contagens e as políticas de RLS. Backup nunca restaurado não é backup: é um
+arquivo sobre o qual se tem uma crença.
+
+Com `DESTINO_REMOTO` vazio ele avisa em voz alta — backup guardado só na mesma
+VPS não cumpre OB-26: se o disco morrer, morrem os dois.
+
+### Passo 7 — ligar a flag
+
+Só depois dos passos 1 a 6 conferidos:
+
+```bash
+sudo sed -i 's/^CORE_F01_ENABLED=0/CORE_F01_ENABLED=1/' /etc/garage/garage.env
+sudo sed -i 's/^CORE_SESSAO_ATIVA=0/CORE_SESSAO_ATIVA=1/' /etc/garage/garage.env
+sudo systemctl restart garage
+```
+
+**Rollback:** voltar as duas para `0` e reiniciar. `/v1/*` passa a responder
+404 `CORE_DISABLED` e a tela legada volta a gravar no navegador — nunca os dois
+gravando (A-01 de `36`, `adr/ADR-008`).

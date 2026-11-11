@@ -1,0 +1,74 @@
+# OB-37 — supervisão do processo (`adr/ADR-015`).
+#
+# NÃO instalado por mim: `AGENTS.md` não autoriza deploy. O procedimento está
+# em `29_RUNBOOKS.md`.
+#
+#   sudo cp garage.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now garage
+#   journalctl -u garage -f
+#
+# SOBRE O ARQUIVO DE AMBIENTE: ele NÃO está no repositório e não deve estar.
+# `AGENTS.md` proíbe transportar segredos em commits — aqui só o NOME aparece.
+# O modelo das variáveis está em `deploy/garage.env.exemplo`, sem valores.
+
+[Unit]
+Description=Bronk's Garage — nucleo F-01
+Documentation=file:///opt/garage/29_RUNBOOKS.md
+# O banco e a rede precisam existir antes. Sem isto, o processo sobe no boot,
+# falha ao conectar e o systemd gasta as tentativas de reinicio antes de o
+# PostgreSQL estar de pe.
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=garage
+Group=garage
+WorkingDirectory=/opt/garage
+# 0600, dono root, grupo garage. Contem GARAGE_PG_URL e os segredos do OIDC.
+EnvironmentFile=/etc/garage/garage.env
+ExecStart=/usr/bin/node /opt/garage/servidor.mjs
+
+# Reinicio: `always` e nao `on-failure`. Um processo que sai com codigo 0 por
+# engano tambem precisa voltar — a oficina nao deve descobrir que o sistema
+# parou quando um carro esta esperando para sair.
+Restart=always
+RestartSec=3
+# Se reiniciar 5 vezes em 60s, o problema nao e transitorio: para e deixa o
+# erro visivel no journal, em vez de girar para sempre escondendo a causa.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+# SIGTERM e o sinal que `servidor.mjs` trata: para de aceitar, deixa o que
+# esta em voo terminar e DEVOLVE as conexoes do pool (SE-02). Os 15s dao
+# folga sobre os 10s do temporizador interno.
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+# ----------------------------------------------------------------------------
+# Endurecimento. Nada aqui e enfeite: o processo so precisa ler o proprio
+# codigo, falar com o loopback e escrever log.
+# ----------------------------------------------------------------------------
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/log/garage
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+# O servidor escuta em 127.0.0.1 e fala com o PostgreSQL local. Nao precisa de
+# mais nenhuma familia de socket.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=garage
+
+[Install]
+WantedBy=multi-user.target
