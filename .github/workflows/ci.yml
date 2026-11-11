@@ -160,7 +160,11 @@ jobs:
         with:
           python-version: '3.13'
 
-      - run: pip install --disable-pip-version-check pyyaml
+      # openapi-spec-validator e jsonschema entraram em 11/11/2026: ate ali a
+      # validacao NORMATIVA do contrato seguia not_run desde o inicio do
+      # projeto. O script anuncia NOT_RUN se faltar alguma delas, em vez de
+      # passar em silencio.
+      - run: pip install --disable-pip-version-check pyyaml openapi-spec-validator jsonschema
 
       # Parse, resolução de $ref e coerência de precondição (D-02).
       # NÃO é validação normativa: openapi-spec-validator segue not_run.
