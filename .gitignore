@@ -15,7 +15,14 @@ __pycache__/
 *.pyc
 
 # Acervo 3D: licenca PENDENTE de auditoria por asset (34_ASSETS_E_LICENCAS.md).
-# O repositorio e publico; publicar os GLBs seria redistribuicao antes da auditoria.
+# Licenca PENDENTE por asset (34_ASSETS_E_LICENCAS.md): versionar os GLBs seria
+# redistribuicao antes da auditoria.
+#
+# CORRECAO 11/11/2026: este comentario dizia "o repositorio e publico". MEDIDO
+# pela API do GitHub: bruno-bronks/garage responde 404 sem autenticacao e nao
+# aparece entre os 15 repositorios publicos do dono — ou seja, e PRIVADO.
+# A exclusao continua valendo: licenca pendente e motivo suficiente, e privado
+# hoje vira publico com um clique. O que estava errado era a justificativa.
 # Para incluir depois: remover estas duas linhas e `git add -f public/assets/*.glb`.
 public/assets/*.glb
 

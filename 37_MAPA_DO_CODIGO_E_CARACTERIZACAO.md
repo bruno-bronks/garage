@@ -280,11 +280,36 @@ Q1, Q2, Q3 e Q4 de `36` permanecem abertas e bloqueantes. D-12 e D-10 acrescenta
 |---|---|---|---|
 | R-19 | O diretório não era repositório git: nenhuma alteração era reversível | alta | **MITIGADO** em 09/11/2026: `git init`, `core.autocrlf=false` e `.gitattributes` com `* -text`, de modo que um clone preserva os bytes e os hashes de `32` continuam conferíveis. A rastreabilidade até o commit auditado `2b01de05…` **permanece perdida** e não é recuperável daqui |
 | R-22 | O repositório `github.com/bruno-bronks/garage` é **público**: o push publica o acervo e os documentos para qualquer pessoa | alta | Os 14 GLBs foram **excluídos** do primeiro push (ver seção 9). A publicação de D-10 é tratada abaixo |
-| R-23 | `37` descreve D-10 em detalhe — identidade forjável por cabeçalho — e está num repositório público antes de a exposição ser ensaiada ou corrigida | média | Decisão do responsável. Registrado para que a escolha seja consciente: se o ensaio do passo 3 da seção 10 mostrar que a hospedagem **não** sobrescreve o cabeçalho, o documento publicado descreve uma falha explorável de um sistema em operação. Severidade revista de alta para média depois da delimitação de D-10: o que está publicado não é caminho para extrair segredo, e sim para gastar cota e apagar integração alheia |
+| R-23 | **Revisado em 11/11/2026 — ver nota abaixo da tabela.** `37` descreve D-10 em detalhe — identidade forjável por cabeçalho — e está num repositório público antes de a exposição ser ensaiada ou corrigida | média | Decisão do responsável. Registrado para que a escolha seja consciente: se o ensaio do passo 3 da seção 10 mostrar que a hospedagem **não** sobrescreve o cabeçalho, o documento publicado descreve uma falha explorável de um sistema em operação. Severidade revista de alta para média depois da delimitação de D-10: o que está publicado não é caminho para extrair segredo, e sim para gastar cota e apagar integração alheia |
 | R-20 | Colisão de `README.md` entre pacote documental e código (A-05); qualquer reextração a repete | média | Decidir o destino do pacote documental (subpasta `docs/engenharia/`, por exemplo) antes da próxima entrega |
 | R-21 | `node --test tests/` sem glob reporta falha com exit code 0 | média | Fixar `node --test tests/*.test.mjs` em `12_CI_CD.md` e exigir conferência da contagem, não só do exit code |
 
 ---
+
+
+> **Nota de 11/11/2026 — R-23 revisado para baixo, com medição.**
+>
+> O risco foi escrito sobre a premissa de que `bruno-bronks/garage` era um
+> repositório **público**. Medido pela API do GitHub nesta data: o repositório
+> responde `404` sem autenticação e **não** aparece entre os 15 repositórios
+> públicos do dono. É privado.
+>
+> O agravante — "uma falha explorável descrita em documento aberto ao mundo" —
+> **não se sustenta**. O que permanece: D-10 existe no código, e o documento
+> continua descrevendo-a para quem tiver acesso ao repositório.
+>
+> Severidade revista de **média** para **baixa**, pela exposição, não pela
+> falha. Reduzir severidade sem evidência seria tão errado quanto infla-la; a
+> evidência está acima e é reproduzível.
+>
+> **Volta a subir se o repositório for tornado público** antes de D-10 ser
+> corrigida. A `adr/ADR-015` elimina D-10 na origem ao sair da hospedagem que
+> injeta o cabeçalho — depois disso, R-23 pode ser encerrado.
+>
+> Consequência que não é documental: repositório privado tem **cota mensal de
+> minutos** no GitHub Actions, enquanto público é ilimitado. O job `postgres`
+> acrescentado em 11/11/2026 sobe um contêiner e roda a suíte inteira. Com
+> orçamento zero (Q5), isso é decisão a tomar, não detalhe.
 
 ## 9. Estado final: implementado, verificado, proposto, bloqueado
 
