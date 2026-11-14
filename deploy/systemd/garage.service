@@ -22,6 +22,19 @@ After=network-online.target postgresql.service
 Wants=network-online.target
 Requires=postgresql.service
 
+# StartLimit* pertence a [Unit], NAO a [Service].
+#
+# Estavam em [Service] ate 14/11/2026, e o systemd respondeu
+# "Unknown key name 'StartLimitIntervalSec' in section 'Service', ignoring" —
+# ou seja, o limite de reinicio nao estava valendo. Com Restart=always e sem
+# limite, um processo que falha na subida gira para sempre a cada 3s,
+# enchendo o journal e escondendo a causa original.
+#
+# Se reiniciar 5 vezes em 60s, o problema nao e transitorio: para e deixa o
+# erro visivel.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
 [Service]
 Type=simple
 User=garage
@@ -36,10 +49,6 @@ ExecStart=/usr/bin/node /opt/garage/servidor.mjs
 # parou quando um carro esta esperando para sair.
 Restart=always
 RestartSec=3
-# Se reiniciar 5 vezes em 60s, o problema nao e transitorio: para e deixa o
-# erro visivel no journal, em vez de girar para sempre escondendo a causa.
-StartLimitIntervalSec=60
-StartLimitBurst=5
 
 # SIGTERM e o sinal que `servidor.mjs` trata: para de aceitar, deixa o que
 # esta em voo terminar e DEVOLVE as conexoes do pool (SE-02). Os 15s dao
