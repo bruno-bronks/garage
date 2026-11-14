@@ -70,7 +70,20 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
-MemoryDenyWriteExecute=true
+
+# MemoryDenyWriteExecute NAO entra aqui, e a omissao e deliberada.
+#
+# Estava ligado ate 14/11/2026 e derrubava o processo na subida, com
+# "Check failed: 12 == errno" dentro de v8::base::OS::SetPermissions —
+# errno 12 e ENOMEM, e o V8 estava sendo impedido de tornar memoria
+# executavel.
+#
+# O V8 e um JIT: ele compila JavaScript para codigo de maquina em tempo de
+# execucao e PRECISA da transicao gravavel->executavel. A diretiva e
+# incompativel com qualquer runtime JIT; ligar nao endurece nada, so impede
+# o processo de existir.
+#
+# O que sobra nesta secao continua valendo e nao conflita com o V8.
 # O servidor escuta em 127.0.0.1 e fala com o PostgreSQL local. Nao precisa de
 # mais nenhuma familia de socket.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
