@@ -233,19 +233,29 @@ de madrugada.
 **Não habilite o bloco HTTPS antes de o certificado existir** — sem os arquivos
 do certbot, o nginx recusa carregar e você derruba o que já estava no ar.
 
+**São dois arquivos, e nenhum exige edição à mão.** Até 14/11/2026 este passo
+pedia para comentar o bloco 443 do `garage.conf` — frágil, e a fragilidade era
+minha. Separar resolveu.
+
 ```bash
-# 4a. só o bloco HTTP, para o desafio do certbot
-sudo cp deploy/nginx/garage.conf /etc/nginx/sites-available/garage
-sudo nano /etc/nginx/sites-available/garage      # comente o bloco 443 por ora
-sudo ln -s /etc/nginx/sites-available/garage /etc/nginx/sites-enabled/
+# 4a. só HTTP, para o desafio do certbot
+sudo mkdir -p /var/www/certbot
+sudo cp deploy/nginx/garage-http.conf /etc/nginx/sites-available/garage
+sudo ln -sf /etc/nginx/sites-available/garage /etc/nginx/sites-enabled/garage
 sudo nginx -t && sudo systemctl reload nginx
 
 # 4b. certificado (OB-30)
 sudo certbot certonly --webroot -w /var/www/certbot   -d garage.bronks.ia.br -d www.garage.bronks.ia.br
 
-# 4c. descomente o bloco 443
+# 4c. troca para o arquivo completo, com o bloco 443
+sudo cp deploy/nginx/garage.conf /etc/nginx/sites-available/garage
 sudo nginx -t && sudo systemctl reload nginx
 ```
+
+**Se o `nginx -t` falhar, NÃO recarregue** — e se recarregar por engano, o
+nginx recusa aplicar e mantém a configuração antiga no ar. Foi o que
+aconteceu em 14/11/2026 com `ssl_prefer_server_ciphers duplicate`: o reload
+falhou e as dezesseis vhosts continuaram servindo. O teste existe para isso.
 
 **Depois de cada `reload`, confirme que o vizinho continua vivo:**
 
