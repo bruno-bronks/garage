@@ -168,3 +168,59 @@ test('fecha o pool do RLS', {skip: pulo}, async () => {
   await pool?.end();
   pool = null;
 });
+
+test('PG-04 (regressao de producao) /v1/me/tenants funciona ANTES de existir escopo de conta',
+  {skip: pulo}, async () => {
+    // DEFEITO REAL, encontrado em producao em 16/11/2026: a rota devolvia
+    // `{"items":[]}` com o membership gravado. `listarMembership` faz
+    // `JOIN conta`, e a politica da conta exigia `id = app_conta_atual()` —
+    // mas essa rota roda ANTES de haver escopo, porque e ela que o descobre.
+    //
+    // A mesma circularidade que 0001 ja tratava para `membership`, e que eu
+    // nao estendi para as tabelas lidas JUNTO.
+    await semear();
+    const r = await roteiro([
+      ['SET ROLE garage_app', []],
+      [`SELECT set_config('app.usuario_id', 'user-A', false)`, []],
+      // SEM definir app.conta_id: e exatamente o estado da rota.
+      [`SELECT coalesce(string_agg(c.nome, ',' ORDER BY c.nome), '') AS nomes
+          FROM membership m JOIN conta c ON c.id = m.conta_id`, []],
+    ]);
+    assert.equal(r.rows[0].nomes, 'A',
+      'o JOIN com conta devolveu vazio: a politica da conta voltou a ser circular');
+  });
+
+test('PG-04b a conta de terceiro continua invisivel mesmo com a politica ampliada',
+  {skip: pulo}, async () => {
+    // A correcao permite ler a conta em que o ATOR tem membership. Este teste
+    // e o que garante que ela nao permitiu mais do que isso: user-A nao pode
+    // ver a conta-B, nem pelo JOIN nem direto.
+    await semear();
+    const direto = await roteiro([
+      ['SET ROLE garage_app', []],
+      [`SELECT set_config('app.usuario_id', 'user-A', false)`, []],
+      [`SELECT count(*)::int AS n FROM conta WHERE id = 'conta-B'`, []],
+    ]);
+    assert.equal(direto.rows[0].n, 0, 'user-A enxergou a conta-B');
+
+    const todas = await roteiro([
+      ['SET ROLE garage_app', []],
+      [`SELECT set_config('app.usuario_id', 'user-A', false)`, []],
+      ['SELECT count(*)::int AS n FROM conta', []],
+    ]);
+    assert.equal(todas.rows[0].n, 1, 'user-A viu mais de uma conta');
+  });
+
+test('PG-04c membership revogado deixa de dar visibilidade da conta',
+  {skip: pulo}, async () => {
+    // A politica exige `revogado_em IS NULL`. Sem isso, desligar alguem da
+    // oficina deixaria a conta visivel para sempre.
+    await semear();
+    await roteiro([[`UPDATE membership SET revogado_em = 'x' WHERE usuario_id = 'user-A'`, []]]);
+    const r = await roteiro([
+      ['SET ROLE garage_app', []],
+      [`SELECT set_config('app.usuario_id', 'user-A', false)`, []],
+      ['SELECT count(*)::int AS n FROM conta', []],
+    ]);
+    assert.equal(r.rows[0].n, 0, 'membership revogado ainda da visibilidade da conta');
+  });

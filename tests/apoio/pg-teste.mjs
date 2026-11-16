@@ -11,7 +11,7 @@
 //
 // `garage_app` NÃO é dono do schema nem superusuário. É o mesmo papel que a
 // aplicação usará, e é isso que faz o RLS valer aqui (OB-27).
-import {readFileSync} from 'node:fs';
+import {readFileSync, readdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {criarAdaptadorPg} from '../../lib/core/pg-adapter.mjs';
 
@@ -26,7 +26,14 @@ async function driver() {
   return pg;
 }
 
-const MIGRACAO = fileURLToPath(new URL('../../drizzle/pg/0001_core_f01.sql', import.meta.url));
+// TODAS as migrations numeradas, em ordem. Aplicar so a 0001 faria o teste
+// rodar contra um schema diferente do de producao — e foi assim que a
+// circularidade da politica de `conta` passou batida ate 16/11/2026.
+const DIR_PG = fileURLToPath(new URL('../../drizzle/pg/', import.meta.url));
+const MIGRACOES = readdirSync(DIR_PG)
+  .filter(n => /^\d{4}_.*\.sql$/.test(n))
+  .sort()
+  .map(n => DIR_PG + n);
 
 /** URL do PostgreSQL de teste. Local e efêmero; nunca aponte para produção. */
 export const URL_PG = process.env.GARAGE_PG_URL
@@ -65,7 +72,6 @@ export async function criarBancoPg() {
   const PG = await driver();
   const admin = new PG.Pool({connectionString: URL_PG, max: 2});
 
-  const sql = readFileSync(MIGRACAO, 'utf8');
   await admin.query(`CREATE SCHEMA ${schema}`);
   // O schema entra no search_path ANTES da migração, para as tabelas nascerem
   // dentro dele e não em `public`.
@@ -73,7 +79,7 @@ export async function criarBancoPg() {
   const cliente = await admin.connect();
   try {
     await cliente.query(`SET search_path TO ${schema}`);
-    await cliente.query(sql);
+    for (const arquivo of MIGRACOES) await cliente.query(readFileSync(arquivo, 'utf8'));
     await cliente.query(`GRANT USAGE ON SCHEMA ${schema} TO garage_app`);
   } finally {
     cliente.release();

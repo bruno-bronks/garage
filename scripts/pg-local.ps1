@@ -36,7 +36,7 @@ $Imagem = 'postgres:17-alpine'
 $Banco = 'garage'
 # Nao e segredo: e rotulo de banco descartavel que so escuta em 127.0.0.1.
 $SenhaLocal = 'teste-local-descartavel'
-$Schema = 'drizzle/pg/0001_core_f01.sql'
+$DirSchema = 'drizzle/pg'
 
 function Test-PortaLivre([int]$p) {
     $ouvindo = docker ps --format '{{.Ports}}' 2>$null | Select-String -SimpleMatch ":$p->"
@@ -64,10 +64,14 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host 'Docker nao esta respondendo. Suba o Docker Desktop e tente de novo.' -ForegroundColor Red
     exit 1
 }
-if (-not (Test-Path $Schema)) {
-    Write-Host "Nao achei $Schema. Rode a partir da raiz do projeto." -ForegroundColor Red
+if (-not (Test-Path $DirSchema)) {
+    Write-Host "Nao achei $DirSchema. Rode a partir da raiz do projeto." -ForegroundColor Red
     exit 1
 }
+# TODAS as migrations numeradas, em ordem. Aplicar so a primeira faria o banco
+# local divergir do de producao sem aviso.
+$Migrations = Get-ChildItem -Path $DirSchema -Filter '*.sql' |
+    Where-Object { $_.Name -match '^\d{4}_' } | Sort-Object Name
 
 # --- porta -------------------------------------------------------------------
 # 5432 e 5433 costumam estar ocupadas por outros projetos nesta maquina; por
@@ -121,17 +125,18 @@ if (-not $pronto) {
 # Reaplicar e caso ESPERADO: o conteiner pode ser reaproveitado entre rodadas.
 # `CREATE TABLE` sem IF NOT EXISTS e de proposito (falha ruidosa e melhor que
 # divergencia silenciosa), entao "already exists" aqui nao e erro.
-docker cp $Schema "${Nome}:/tmp/0001.sql" 2>&1 | Out-Null
-$saida = docker exec $Nome psql -U postgres -d $Banco -v ON_ERROR_STOP=1 -f /tmp/0001.sql 2>&1 | Out-String
-
-if ($LASTEXITCODE -eq 0) {
-    Write-Host '  schema aplicado' -ForegroundColor Green
-} elseif ($saida -match 'already exists') {
-    Write-Host '  schema ja estava aplicado, seguindo' -ForegroundColor DarkGray
-} else {
-    Write-Host $saida
-    Write-Host 'falhou ao aplicar o schema.' -ForegroundColor Red
-    exit 1
+foreach ($m in $Migrations) {
+    docker cp $m.FullName "${Nome}:/tmp/$($m.Name)" 2>&1 | Out-Null
+    $saida = docker exec $Nome psql -U postgres -d $Banco -v ON_ERROR_STOP=1 -f "/tmp/$($m.Name)" 2>&1 | Out-String
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "  $($m.Name) aplicada" -ForegroundColor Green
+    } elseif ($saida -match 'already exists') {
+        Write-Host "  $($m.Name) ja estava aplicada, seguindo" -ForegroundColor DarkGray
+    } else {
+        Write-Host $saida
+        Write-Host "falhou em $($m.Name)." -ForegroundColor Red
+        exit 1
+    }
 }
 
 # --- conferencia do RLS ------------------------------------------------------
