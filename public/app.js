@@ -7,7 +7,7 @@ import {detectionKey} from './vision-policy.js';
 import {setupNavigation} from './navigation.js';
 import {mountReception} from './reception-page.js';
 import {normalizeReception} from './reception-state.js';
-import {criarAdaptadorCore,semRegistrosDoCore} from './core-adapter.mjs';
+import {criarAdaptadorCore,semRegistrosDoCore,rotuloDeOrigem} from './core-adapter.mjs';
 import {vehicleModels,ensureVehicleModels,damagesFor,modelKey,modelPositions,supportsPiece} from './vehicle-models.js';
 import {createScene} from './scene.js';
 import {asset} from './photo-store.js';
@@ -50,7 +50,7 @@ const core=criarAdaptadorCore();let coreAtivo=false;
 // Com o Core ativo a tela ainda precisa redesenhar, entao o estado em memoria
 // e atualizado — mas NAO e persistido. O registro mora no servidor.
 function aplicarSemPersistir(next){db=normalizeReception(next);ensureVehicleModels(db)}
-core.detectar().then(estado=>{coreAtivo=estado.ativo;if(!estado.ativo)return;toast('Servidor ativo: as entradas desta sessão são gravadas no servidor, não neste navegador.');if(page==='reception')navigate('reception')}).catch(()=>{coreAtivo=false});
+core.detectar().then(estado=>{coreAtivo=estado.ativo;const r=rotuloDeOrigem(coreAtivo),selo=$('#selo-origem');if(selo){selo.lastChild.textContent=' '+r.texto;selo.title=r.titulo}if(!estado.ativo)return;toast('Servidor ativo: as entradas desta sessão são gravadas no servidor, não neste navegador.');if(page==='reception')navigate('reception')}).catch(()=>{coreAtivo=false});
 function commitReception(next){const previous=db;db=normalizeReception(next);if(!persist()){db=previous;throw Error('Não foi possível salvar a entrada. Libere espaço no navegador e tente novamente.')}ensureVehicleModels(db)}
 const nav=[['reception','⇥','Recepção'],['patio','▦','Pátio da oficina'],['dashboard','◫','Visão geral'],['inspection','◎','Inspeção 3D'],['systems3d','⌘','Sistemas conectados 3D'],['mechanical','⚙','Diagnóstico mecânico'],['technical','▧','Dados técnicos · API'],['photos','⌖','Fotos e modelo 3D'],['execution','◷','Execução de serviços'],['vehicles','▱','Veículos'],['quotes','▤','Orçamentos'],['catalog','◇','Serviços e peças'],['closure','✓','Fechamento e entrega'],['history','◷','Histórico']];
 // `persist()` e chamado por telas que nada tem a ver com a recepcao (log de

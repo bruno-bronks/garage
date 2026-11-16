@@ -307,3 +307,20 @@ export function semRegistrosDoCore(db) {
   }
   return copia;
 }
+
+/**
+ * Rotulo do selo de origem, para a tela dizer ONDE o atendimento e gravado.
+ *
+ * Ate 16/11/2026 o selo era HTML estatico dizendo "DADOS LOCAIS", e continuou
+ * dizendo isso depois de o Core assumir — com a OS no PostgreSQL e zero
+ * registros no navegador. Indicador que afirma o contrario do que acontece e
+ * pior que indicador nenhum: o primeiro e consultado, o segundo nao.
+ *
+ * Funcao pura de proposito: a manipulacao do DOM nao e testavel sem navegador,
+ * a DECISAO e.
+ */
+export function rotuloDeOrigem(ativo) {
+  return ativo
+    ? {texto: 'DADOS NO SERVIDOR', titulo: 'Gravado no servidor, com isolamento por oficina.'}
+    : {texto: 'DADOS LOCAIS', titulo: 'Gravado neste navegador. Sem sincronizacao entre computadores.'};
+}

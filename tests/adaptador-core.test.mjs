@@ -361,3 +361,23 @@ test('A-15 o recibo diz ONDE o registro está, e não o contrário', async () =>
   assert.match(local, /Cadastro local neste navegador/);
   assert.ok(!/Registro no servidor/.test(local), 'recibo local alega estar no servidor');
 });
+
+test('A-16 o selo de origem diz onde o atendimento é gravado', async () => {
+  // O selo era HTML estático dizendo "DADOS LOCAIS", e continuou dizendo isso
+  // em produção depois de o Core assumir — com a OS no PostgreSQL e zero
+  // registros no navegador. Indicador que afirma o contrário do que acontece
+  // é pior que indicador nenhum: o primeiro é consultado, o segundo não.
+  const {rotuloDeOrigem} = await import('../public/core-adapter.mjs');
+
+  const servidor = rotuloDeOrigem(true);
+  assert.match(servidor.texto, /SERVIDOR/);
+  assert.ok(!/LOCAIS/.test(servidor.texto), 'com o Core ativo o selo ainda diz LOCAIS');
+
+  const local = rotuloDeOrigem(false);
+  assert.match(local.texto, /LOCAIS/);
+  assert.ok(!/SERVIDOR/.test(local.texto), 'sem o Core o selo alega servidor');
+
+  // O título explica a consequência, não repete o rótulo.
+  assert.match(local.titulo, /navegador/i);
+  assert.match(servidor.titulo, /isolamento|oficina/i);
+});

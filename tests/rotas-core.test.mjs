@@ -504,3 +504,28 @@ test('R-16 encerrar duas vezes é inofensivo; sem tenant é 400', async () => {
     await banco.fechar();
   }
 });
+
+test('R-17 /v1/auth/sessao responde 204 com identidade e 401 sem, sem exigir tenant', async () => {
+  // É o endpoint que o `auth_request` do nginx consulta para proteger o
+  // acervo 3D. Precisa ser barato e NÃO pode exigir tenant: ele responde
+  // "quem é", não "onde pode gravar". Exigir escopo o tornaria inútil para
+  // proteger estático, que não tem oficina associada.
+  const com = await montar({identidade: 'user-A'});
+  try {
+    const r = await pedir(com.roteador, '/v1/auth/sessao');
+    assert.equal(r.status, 204);
+    assert.equal(await r.text(), '', 'devolveu corpo numa verificação consultada por arquivo');
+    assert.equal(r.headers.get('Cache-Control'), 'no-store',
+      'resposta de sessão cacheável: um 204 guardado autorizaria depois da revogação');
+  } finally {
+    await com.banco.fechar();
+  }
+
+  const sem = await montar({identidade: null});
+  try {
+    const r = await pedir(sem.roteador, '/v1/auth/sessao');
+    assert.equal(r.status, 401);
+  } finally {
+    await sem.banco.fechar();
+  }
+});
