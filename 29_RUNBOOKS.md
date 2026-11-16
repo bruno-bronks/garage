@@ -205,6 +205,52 @@ SELECT count(*) FROM pg_class
 SELECT rolsuper FROM pg_roles WHERE rolname='garage_app';            -- f
 ```
 
+#### OB-31 e menor privilégio — verificado na VPS em 16/11/2026
+
+**O `postgresql.conf` mente.** Ele diz `listen_addresses = 'localhost'`, mas o
+valor efetivo é `*`, vindo do `postgresql.auto.conf` — gravado por um
+`ALTER SYSTEM` e que vence o arquivo principal em silêncio. Confira sempre com:
+
+```bash
+sudo -u postgres psql -c "SELECT setting, sourcefile FROM pg_settings WHERE name='listen_addresses';"
+```
+
+O bind aberto **é necessário**: pods do k3s (Zitadel, Esquadro) conectam pela
+bridge `10.42.0.1`. Restringi-lo para `localhost` derrubaria esses serviços, e
+listar `10.42.0.1` explicitamente arrisca o boot (a bridge nasce com o k3s, e
+se o PostgreSQL subir antes, não sobe).
+
+Por isso o OB-31 é atendido em **duas camadas, não pelo bind**:
+
+| Camada | Estado verificado |
+|---|---|
+| ufw | 5432 fora da lista de permitidos; confirmado por fora que não responde |
+| `pg_hba.conf` | Sem `0.0.0.0/0`; pods restritos a banco e usuário nominais; `scram-sha-256` |
+
+**`garage_app` preso ao banco `garage`.** Por padrão `CONNECT` é de `PUBLIC`,
+então `REVOKE ... FROM garage_app` não faz nada — e revogar de `PUBLIC`
+quebraria outros projetos. A restrição vai no `pg_hba.conf`, **antes** da
+linha genérica `host all all 127.0.0.1/32` (primeira regra que casa vence):
+
+```
+host    garage          garage_app      127.0.0.1/32            scram-sha-256
+host    all             garage_app      all                     reject
+```
+
+Depois de editar, **sempre**:
+
+```bash
+sudo -u postgres psql -tAc "SELECT line_number, error FROM pg_hba_file_rules WHERE error IS NOT NULL;"
+sudo -u postgres psql -c "SELECT pg_reload_conf();"
+```
+
+A primeira consulta importa: reload com linha inválida mantém a configuração
+antiga **em silêncio**. Prova de que vale:
+
+```bash
+psql -h 127.0.0.1 -U garage_app -d zitadel -c 'select 1'   # rejects, antes da senha
+```
+
 ### Passo 2 — ambiente
 
 ```bash
