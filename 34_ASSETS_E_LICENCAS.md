@@ -24,3 +24,80 @@ Leitura de metadados e hash dos GLBs recuperados; não houve renderização, val
 Há créditos de origem do BYD no aplicativo. Antes de redistribuir comercialmente qualquer arquivo, validar autor, licença exata, versão, atribuição, permissão de derivados e restrições; status por asset: PENDENTE de auditoria documental. Não inferir licença pelo nome do arquivo ou pelo acesso ao download. Não foram incluídos GLBs neste pacote de documentação.
 
 Contagem de malhas/nodes não comprova segmentação por peça, interior completo, topologia correta ou pinagem. Cada mapping precisa de identificação da variante/motor, asset revision, semântica e revisão conforme 22_3D_AR_VR_MOTION.md.
+
+---
+
+# Registro de auditoria de licença
+
+Aberto em 16/11/2026. **Procedência informada pelo responsável: os arquivos
+vieram de clientes.**
+
+## Por que isso ainda não libera
+
+Procedência não é permissão, e são três coisas distintas:
+
+1. **Entregar não é autorizar.** Um cliente enviar o arquivo não concede uso,
+   derivação nem publicação.
+2. **O cliente pode não deter os direitos.** Se ele obteve de um banco de
+   modelos, as restrições daquele banco continuam valendo — e muitos proíbem
+   uso comercial ou redistribuição.
+3. **São veículos de marcas reais.** A aparência de um veículo tem proteção
+   própria em várias jurisdições, independente de quem modelou a malha.
+
+A regra do próprio documento continua valendo: *"Não inferir licença pelo nome
+do arquivo ou pelo acesso ao download."*
+
+## Estado em 16/11/2026
+
+Os 14 GLBs **não estão versionados** (`.gitignore`) e **não estão na VPS**.
+Desde `d916825`, `/assets/` exige sessão (`auth_request`), o que muda o alcance
+de "a internet inteira" para "quem tem conta" — **mitigação, não auditoria**.
+Se a licença for restritiva, servir a usuários autenticados de um sistema
+comercial continua sendo uso comercial.
+
+## O que fecha o gate, por arquivo
+
+| Campo | O que precisa estar escrito |
+|---|---|
+| **Quem entregou** | Cliente identificável, e quando |
+| **Permissão escrita** | Mensagem, contrato ou e-mail em que o cliente autoriza uso no sistema. Verbal não serve: quem autoriza hoje pode não lembrar amanhã |
+| **Origem declarada pelo cliente** | Onde ELE obteve. "Não sei" é resposta válida e **bloqueia** |
+| **Licença da origem** | O texto da licença daquele banco/autor, se houver |
+| **Permite uso comercial** | Sim / Não / Desconhecido |
+| **Permite exibição a terceiros** | O cliente dono do carro verá o modelo; outros clientes também? |
+
+## Regra de decisão
+
+**Só vai ao ar o asset com permissão escrita E licença de origem compatível.**
+`Desconhecido` tem o mesmo efeito que `Não`: não publica.
+
+Não é rigor excessivo — é a mesma disciplina que o projeto aplica a `not_run`
+em teste. Ausência de evidência não vira evidência de ausência de restrição.
+
+## Caminho mais curto, se a auditoria travar
+
+Substituir por modelos de licença inequívoca (CC0, ou modelados internamente).
+A fidelidade cai; a tela já funciona sem 3D, com inspeção por lista. Perder
+precisão visual é menos grave que redistribuir sem direito.
+
+## Registro
+
+| Arquivo | Quem entregou | Permissão escrita | Origem declarada | Licença da origem | Uso comercial | Status |
+|---|---|---|---|---|---|---|
+| `accent-2013.glb` |  |  |  |  |  | PENDENTE |
+| `bmw-x5-2019.glb` |  |  |  |  |  | PENDENTE |
+| `byd-original.glb` |  |  |  |  |  | PENDENTE |
+| `byd-studio.glb` |  |  |  |  |  | PENDENTE |
+| `chevrolet-onix.glb` |  |  |  |  |  | PENDENTE |
+| `cobalt-ltz-2014.glb` |  |  |  |  |  | PENDENTE |
+| `corolla-e180-2014.glb` |  |  |  |  |  | PENDENTE |
+| `evoque-2011.glb` |  |  |  |  |  | PENDENTE |
+| `fit-sport-2009.glb` |  |  |  |  |  | PENDENTE |
+| `jetta-2024.glb` |  |  |  |  |  | PENDENTE |
+| `peugeot-206-2000.glb` |  |  |  |  |  | PENDENTE |
+| `polo-gti-2011.glb` |  |  |  |  |  | PENDENTE |
+| `saveiro-2022.glb` |  |  |  |  |  | PENDENTE |
+| `versa-2015.glb` |  |  |  |  |  | PENDENTE |
+
+Enquanto houver `PENDENTE`, o asset **não é publicado** — nem versionado, nem
+copiado para a VPS.
