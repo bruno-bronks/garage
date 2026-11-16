@@ -331,3 +331,33 @@ test('A-14 o que o adaptador devolve já vem marcado como do Core', async () => 
     assert.equal(r.db[colecao][0].origem, 'core', `${colecao} sem marca de origem`);
   }
 });
+
+test('A-15 o recibo diz ONDE o registro está, e não o contrário', async () => {
+  // Encontrado em producao em 16/11/2026: a OS foi gravada no PostgreSQL e o
+  // recibo continuou dizendo "Cadastro local". Texto do template legado, de
+  // quando tudo vivia no navegador.
+  //
+  // Nao e cosmetico. O rodape existe para informar onde o dado esta; dizendo
+  // "local" sobre um registro que esta no servidor, ele desinforma — e e
+  // exatamente a confusao que A-01/ADR-008 tenta evitar ao proibir os dois
+  // gravando.
+  const {receiptHTML} = await import('../public/reception-page.js');
+  const base = {
+    id: 'OS-1', number: 'OFI202600001', enteredAt: '2026-11-16T11:33:00.000Z',
+    receivedBy: 'bruno', keys: 1, fuel: 'Não informado', complaint: 'teste',
+    vehicleId: 'V-1', clientId: 'C-1',
+  };
+  const db = {
+    vehicles: [{id: 'V-1', plate: 'AVC3E33', brand: 'fiat', model: 'argo', year: 2024, km: 10000, color: 'branco'}],
+    clients: [{id: 'C-1', name: 'teste', phone: '11987654433'}],
+  };
+
+  const doCore = receiptHTML(db, {...base, origem: 'core'});
+  assert.match(doCore, /Registro no servidor/);
+  assert.match(doCore, /emitido pelo servidor/);
+  assert.ok(!/Cadastro local/.test(doCore), 'recibo do Core ainda diz "Cadastro local"');
+
+  const local = receiptHTML(db, {...base});
+  assert.match(local, /Cadastro local neste navegador/);
+  assert.ok(!/Registro no servidor/.test(local), 'recibo local alega estar no servidor');
+});
