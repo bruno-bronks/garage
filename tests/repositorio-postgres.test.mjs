@@ -218,3 +218,43 @@ test('PG-04g sessão: revogação relata a contagem certa (rowCount -> meta.chan
       await banco.fechar();
     }
   });
+
+test('PG-04h updateClient sob garage_app: o RLS barra o UPDATE alheio mesmo sem o repositório',
+  {skip: pulo}, async () => {
+    // Duas camadas, testadas separadas. Primeiro o repositório (404 de
+    // domínio). Depois SQL cru, com o escopo da conta A, mirando a linha da
+    // conta B: é o que aconteceria se um defeito futuro pulasse a checagem do
+    // repositório. Se o RLS estiver desligado ou sem FORCE, a linha muda.
+    const {banco, contas, como} = await montar();
+    try {
+      await assert.rejects(
+        () => como(contas.A, repo => repo.atualizarCliente({
+          contaId: contas.A.contaId, atorId: contas.A.usuarioId, clienteId: contas.B.clienteId,
+          nome: 'Invasor', telefone: '21912345678', email: null, revisaoEsperada: 1,
+          instante: AGORA, requestId: 'req-pg-h1',
+        })),
+        e => e.status === 404,
+      );
+
+      const cru = await banco.comEscopo(
+        {usuarioId: contas.A.usuarioId, contaId: contas.A.contaId}, db => db
+        .prepare("UPDATE cliente SET nome = 'Invasor', revisao = revisao + 1 WHERE id = ?")
+        .bind(contas.B.clienteId).run());
+      assert.equal(cru.meta.changes, 0, 'RLS deixou a conta A alterar cliente da conta B');
+
+      const b = (await banco.admin('SELECT nome, revisao FROM cliente WHERE id = $1',
+        [contas.B.clienteId])).rows[0];
+      assert.equal(b.nome, 'Cliente Sintético');
+      assert.equal(Number(b.revisao), 1);
+
+      // E o caminho legítimo funciona sob o mesmo papel restrito.
+      const ok = await como(contas.A, repo => repo.atualizarCliente({
+        contaId: contas.A.contaId, atorId: contas.A.usuarioId, clienteId: contas.A.clienteId,
+        nome: 'Cliente Renomeado', telefone: '21912345678', email: null, revisaoEsperada: 1,
+        instante: AGORA, requestId: 'req-pg-h2',
+      }));
+      assert.equal(ok.revisao, 2);
+    } finally {
+      await banco.fechar();
+    }
+  });

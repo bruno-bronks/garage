@@ -88,8 +88,10 @@ jobs:
           # NAO em 314: um piso que o job nao alcanca deixa o CI vermelho para
           # sempre, e um CI que nunca passa e um CI que ninguem le — foi
           # exatamente o que aconteceu aqui ate 11/11/2026.
-          if [ "$passou" -lt 304 ]; then
-            echo "FALHA: contagem caiu para $passou; esperado ao menos 304."
+          # 27/11/2026: +18 (updateClient: 13 de rota/repositorio, 5 do
+          # adaptador). PG-04h so roda no job postgres.
+          if [ "$passou" -lt 322 ]; then
+            echo "FALHA: contagem caiu para $passou; esperado ao menos 322."
             echo "Teste removido e achado, nao ruido. Ver 37, secao 6."
             exit 1
           fi
@@ -118,10 +120,16 @@ jobs:
       # Este job PRECISA de node_modules: é o caminho que usa o driver `pg`.
       - run: npm ci --omit=optional
 
+      # TODAS as migrations numeradas, em ordem — igual a pg-local.ps1 e ao
+      # arnes de teste. Ate 27/11/2026 so a 0001 era aplicada aqui, e a 0003
+      # (com a trava que falha se o backfill nao preencher) nunca rodaria.
       - name: Aplicar o schema com RLS
         run: |
           set -euo pipefail
-          PGPASSWORD=ci-descartavel psql -h 127.0.0.1 -U postgres -d garage             -v ON_ERROR_STOP=1 -f drizzle/pg/0001_core_f01.sql
+          for m in $(ls drizzle/pg/[0-9][0-9][0-9][0-9]_*.sql | sort); do
+            echo "aplicando $m"
+            PGPASSWORD=ci-descartavel psql -h 127.0.0.1 -U postgres -d garage               -v ON_ERROR_STOP=1 -f "$m"
+          done
 
       - name: Rodar a suíte contra PostgreSQL
         shell: bash
@@ -144,8 +152,9 @@ jobs:
           # Sem este piso, um erro que fizesse TUDO pular deixaria o job verde
           # sem ter exercitado PostgreSQL nenhuma vez. Os 5 testes de GLB pulam
           # aqui tambem (acervo em .gitignore), entao o alvo e 309, nao 314.
-          if [ "$passou" -lt 325 ]; then
-            echo "FALHA: só $passou passaram contra PostgreSQL; esperado >= 325."
+          # 27/11/2026: +19 (os 18 do job acima e PG-04h).
+          if [ "$passou" -lt 344 ]; then
+            echo "FALHA: só $passou passaram contra PostgreSQL; esperado >= 344."
             echo "Suspeite de testes pulando em massa, não de regressão real."
             exit 1
           fi

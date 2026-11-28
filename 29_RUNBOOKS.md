@@ -346,3 +346,44 @@ sudo systemctl restart garage
 **Rollback:** voltar as duas para `0` e reiniciar. `/v1/*` passa a responder
 404 `CORE_DISABLED` e a tela legada volta a gravar no navegador — nunca os dois
 gravando (A-01 de `36`, `adr/ADR-008`).
+
+## Atualizar a VPS com migration nova — `updateClient` (`adr/ADR-016`)
+
+Procedimento para a migration `drizzle/pg/0003_cliente_revisao_e_retrato.sql`.
+**Estado: proposto, NÃO executado.** Os comandos rodam **na VPS** (`ssh garage-vps`), não no PowerShell.
+
+```bash
+# 1. Backup ANTES. Sem destino fora da VPS (OB-26), ele protege do erro de
+#    migration, não da perda da máquina.
+sudo /opt/garage/deploy/backup/garage-backup.sh
+
+# 2. Código novo.
+cd /opt/garage && sudo -u garage git pull --ff-only
+
+# 3. Migration como superusuário. Com FORCE RLS, outro papel veria zero
+#    linhas no backfill; a própria migration falha nesse caso, em vez de
+#    concluir sem preencher.
+sudo -u postgres psql -d garage -v ON_ERROR_STOP=1 \
+  -f /opt/garage/drizzle/pg/0003_cliente_revisao_e_retrato.sql
+
+# 4. Conferência: nenhuma visita sem retrato, RLS ainda com FORCE.
+sudo -u postgres psql -d garage -tAc \
+  "SELECT count(*) FROM visita WHERE cliente_nome IS NULL"            # espera 0
+sudo -u postgres psql -d garage -tAc \
+  "SELECT count(*) FROM pg_class WHERE relkind='r' AND relrowsecurity AND NOT relforcerowsecurity"  # espera 0
+
+# 5. Reiniciar e conferir.
+sudo systemctl restart garage && systemctl is-active garage
+```
+
+**P3, ensaio real:** na tela, abrir uma entrada nova escolhendo um cliente já
+criado nesta sessão e mudar o telefone. Conferir:
+- `SELECT revisao FROM cliente` subiu;
+- a visita antiga manteve o telefone antigo em `cliente_telefone`;
+- `auditoria` tem `cliente.atualizar`.
+
+**Rollback:** `git checkout` do commit anterior e `systemctl restart garage`.
+As colunas novas são aditivas e o código antigo não as lê, então o schema não
+precisa ser revertido. Se for preciso reverter mesmo assim:
+`ALTER TABLE cliente DROP COLUMN revisao; ALTER TABLE visita DROP COLUMN cliente_nome, DROP COLUMN cliente_telefone;`.
+Isso perde os retratos gravados depois da migration.

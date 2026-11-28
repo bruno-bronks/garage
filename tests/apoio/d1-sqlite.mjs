@@ -20,6 +20,7 @@ const MIGRACOES = [
   '../../drizzle/0002_idempotencia.sql',
   '../../drizzle/0003_sessao.sql',
   '../../drizzle/0004_recepcao.sql',
+  '../../drizzle/0005_cliente_revisao_e_retrato.sql',
 ].map(rel => fileURLToPath(new URL(rel, import.meta.url)));
 
 /** Resultado no formato que o repositório espera, imitando o D1. */

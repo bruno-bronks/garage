@@ -11,7 +11,8 @@
 >
 > - `POST /v1/visits/{visitId}/work-orders` e `POST /v1/visits/{visitId}/close`. As funções `acrescentarOS` e `encerrarVisitaSePronta` existiam no repositório e eram testadas lá, mas **não tinham caminho HTTP** — descoberto tentando criar a segunda OS pelo navegador. Função sem rota é função que o sistema não tem. O contrato passou de 15 para 17 operações.
 > - `CreateWorkOrder` não declarava `plate` nem `type`, e tem `additionalProperties: false`: o contrato recusava exatamente o corpo que a implementação exige. Ambos acrescentados como obrigatórios.
-> - `/v1/clients` e `/v1/vehicles` saíram do catálogo e viraram implementação (`createClient`, `listClients`, `createVehicle`, `listVehicles`). `updateClient` continua **declarado e não implementado**. Sem essas rotas a tela de recepção não teria como falar com o Core: `abrirVisitaComOS` exige cliente e veículo que já existam, e o formulário atual digita os três de uma vez.
+> - `/v1/clients` e `/v1/vehicles` saíram do catálogo e viraram implementação (`createClient`, `listClients`, `createVehicle`, `listVehicles`). `updateClient` continuava **declarado e não implementado** (implementado em 27/11/2026, ver acima). Sem essas rotas a tela de recepção não teria como falar com o Core: `abrirVisitaComOS` exige cliente e veículo que já existam, e o formulário atual digita os três de uma vez.
+> - **27/11/2026 — `updateClient` implementado** (ADR-016). `cliente` ganhou `revisao`; `ClientView` volta a **exigir** `etag`, agora com revisão gravada por trás. O `clientSnapshot` prometido na descrição da operação passou a existir de fato: `visita.cliente_nome` e `visita.cliente_telefone`, gravados na entrada e nunca reescritos pela edição. Antes disso a promessa era falsa — não havia retrato, só `cliente_id`. A precondição entra no hash da idempotência: mesma chave com outro `If-Match` é 409. `VehicleView` segue sem `etag`.
 > - `ClientView` e `VehicleView` **deixaram de exigir `etag`**: nenhum dos dois tem coluna de revisão, e emitir um ETag que não guarda nada seria pior que não emitir. O campo continua descrito, para quando `updateClient` existir com `If-Match` de verdade.
 > - `CreateWorkOrder` e `WorkOrderView` ganharam `receivedBy`, `fuel` e `notes`; `VehicleInput`/`VehicleView`, `modelRefId`. São campos que a tela atual **já grava** — sem eles no núcleo, ligar a tela apagaria dado em uso (migration `0004_recepcao.sql`). `receivedBy` é texto livre e **não** é prova de identidade: o ator autenticado da ação fica em `auditoria.ator_id`.
 > - `closeVisitIfReady` **não** exige `Idempotency-Key`: encerrar uma visita já encerrada devolve a mesma resposta e não grava nada. A chave continua obrigatória nas rotas que criam recurso.
@@ -1392,12 +1393,15 @@ components:
           - 'null'
           format: email
         etag:
-          description: So existe quando o recurso passar a ter revisao. Ver VehicleView.
+          description: Revisao do cadastro (cliente.revisao). Enviar em If-Match no
+            updateClient. Desde 27/11/2026, ADR-016.
           type: string
+          pattern: ^"[0-9]+"$
       required:
       - id
       - name
       - phone
+      - etag
     ClientPage:
       type: object
       additionalProperties: false

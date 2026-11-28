@@ -72,13 +72,14 @@ export function criarAdaptadorCore({
   let ativo = false;
   let tenantId = null;
 
-  async function pedir(caminho, {metodo = 'GET', corpo, rotulo, gravado = null} = {}) {
+  async function pedir(caminho, {metodo = 'GET', corpo, rotulo, gravado = null, ifMatch = null} = {}) {
     const cabecalhos = {};
     if (tenantId) cabecalhos['X-Tenant-Id'] = tenantId;
-    if (metodo === 'POST') {
+    if (metodo === 'POST' || metodo === 'PATCH') {
       cabecalhos['Content-Type'] = 'application/json';
       cabecalhos['Idempotency-Key'] = chaveDeIdempotencia(rotulo ?? 'core');
     }
+    if (ifMatch) cabecalhos['If-Match'] = ifMatch;
 
     let resposta;
     try {
@@ -110,6 +111,53 @@ export function criarAdaptadorCore({
       );
     }
     return dados;
+  }
+
+  /**
+   * Decide o que fazer com o cliente da entrada.
+   *
+   * Até 27/11/2026, com o Core ativo, isto era sempre POST: escolher um
+   * cliente já cadastrado na lista era ignorado e cada entrada nova criava um
+   * cadastro duplicado. Agora:
+   *
+   *   - cliente do Core escolhido, sem alteração  → reaproveita o id, nada sai;
+   *   - cliente do Core escolhido, com alteração  → PATCH com If-Match;
+   *   - cliente do Core sem revisão conhecida     → recusa (nem duplica, nem
+   *     sobrescreve às cegas);
+   *   - cliente do navegador, ou nenhum           → POST, como antes. Cliente
+   *     local não existe no servidor; trazê-lo é SPEC-010.
+   */
+  async function resolverCliente({input, source}) {
+    const corpo = {name: texto(input.name), phone: texto(input.phone), email: texto(input.email)};
+    const escolhido = input.clientId && Array.isArray(source?.clients)
+      ? source.clients.find(c => c?.id === input.clientId && c?.origem === 'core')
+      : null;
+
+    if (!escolhido) {
+      return pedir('/v1/clients', {metodo: 'POST', rotulo: 'cliente', corpo});
+    }
+
+    const mesmoEmail = (texto(escolhido.email)?.toLowerCase() ?? null)
+      === (corpo.email?.toLowerCase() ?? null);
+    const mudou = texto(escolhido.name) !== corpo.name
+      || texto(escolhido.phone) !== corpo.phone
+      || !mesmoEmail;
+    if (!mudou) {
+      return {
+        id: escolhido.id, name: escolhido.name, phone: escolhido.phone,
+        email: escolhido.email ?? null, etag: escolhido.etag ?? null,
+      };
+    }
+    if (!escolhido.etag) {
+      throw new ErroDoCore(
+        'A revisão deste cadastro não é conhecida nesta tela, então a alteração não foi enviada. '
+        + 'Nada foi gravado. Recarregue a página e tente de novo.',
+        {codigo: 'CLIENT_REVISION_UNKNOWN'},
+      );
+    }
+    return pedir(`/v1/clients/${encodeURIComponent(escolhido.id)}`, {
+      metodo: 'PATCH', rotulo: 'cliente-edicao', ifMatch: escolhido.etag, corpo,
+    });
   }
 
   return {
@@ -177,14 +225,7 @@ export function criarAdaptadorCore({
         );
       }
 
-      const cliente = await pedir('/v1/clients', {
-        metodo: 'POST', rotulo: 'cliente',
-        corpo: {
-          name: texto(input.name),
-          phone: texto(input.phone),
-          email: texto(input.email),
-        },
-      });
+      const cliente = await resolverCliente({input, source});
 
       const veiculo = await pedir('/v1/vehicles', {
         metodo: 'POST', rotulo: 'veiculo',
@@ -230,7 +271,11 @@ export function criarAdaptadorCore({
 
       const resultado = {
         origem: 'core',
-        client: {id: cliente.id, name: cliente.name, phone: input.phone, email: cliente.email ?? null},
+        client: {
+          id: cliente.id, name: cliente.name ?? texto(input.name),
+          phone: cliente.phone ?? texto(input.phone), email: cliente.email ?? null,
+          etag: cliente.etag ?? null,
+        },
         vehicle: {
           id: veiculo.id, clientId: cliente.id, plate: veiculo.plate,
           brand: input.brand, model: input.model, color: input.color,
@@ -269,7 +314,14 @@ function projetar(source, {client, vehicle, order}) {
 
   // `origem: 'core'` NÃO é enfeite: é o que `semRegistrosDoCore` usa para
   // impedir que estes registros desçam para o localStorage (A-13).
-  db.clients.push({...client, origem: 'core', createdAt: new Date().toISOString()});
+  // Cliente reaproveitado ou editado SUBSTITUI o que a tela tinha; empurrar
+  // de novo mostraria o mesmo cadastro duas vezes na lista.
+  const existente = db.clients.findIndex(c => c?.id === client.id);
+  if (existente >= 0) {
+    db.clients[existente] = {...db.clients[existente], ...client, origem: 'core'};
+  } else {
+    db.clients.push({...client, origem: 'core', createdAt: new Date().toISOString()});
+  }
   db.vehicles.push({...vehicle, origem: 'core', client: client.name});
   db.workOrders.push({
     ...order,

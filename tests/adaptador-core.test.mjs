@@ -267,8 +267,10 @@ test('A-11 o resultado traz o estado para a tela, sem mutar o atual', async () =
 });
 
 test('A-12 editar entrada existente é recusado com o Core ativo, não feito pela metade', async () => {
-  // O Core não tem rota de edição de OS nesta fatia (`updateClient` segue
-  // declarado e não implementado no contrato 07). Aceitar a edição gravaria a
+  // O Core não tem rota de edição de OS nesta fatia. `updateClient` existe
+  // desde 27/11/2026 (ADR-016), mas edita o CADASTRO do cliente, não a
+  // entrada: reclamação, chaves e combustível da OS seguem sem rota de
+  // edição. Ver A-17 a A-21. Aceitar a edição da entrada gravaria a
   // alteração só no navegador — os dois registros divergindo, que é
   // exatamente o que ADR-008 proíbe. Recusar e dizer por quê é o honesto.
   const f = fetchFalso(ROTAS_FELIZES);
@@ -380,4 +382,106 @@ test('A-16 o selo de origem diz onde o atendimento é gravado', async () => {
   // O título explica a consequência, não repete o rótulo.
   assert.match(local.titulo, /navegador/i);
   assert.match(servidor.titulo, /isolamento|oficina/i);
+});
+
+// --- updateClient no adaptador -------------------------------------------
+//
+// O DEFEITO que motivou isto, achado no relatório pré-fatia de 27/11/2026:
+// com o Core ativo, escolher um cliente já cadastrado na lista era ignorado e
+// `gravarEntrada` fazia POST /v1/clients mesmo assim. Cada entrada nova de um
+// cliente conhecido criava outro cadastro igual.
+
+const CLIENTE_DO_CORE = {
+  id: 'cli-core-9', name: 'Marina Prado', phone: '21998877665',
+  email: 'marina@exemplo.test', etag: '"3"', origem: 'core',
+};
+const estadoCom = cliente => ({clients: [cliente], vehicles: [], workOrders: [], history: []});
+
+test('A-17 cliente do Core escolhido e sem alteração: nem POST nem PATCH de cliente', async () => {
+  const f = fetchFalso(ROTAS_FELIZES);
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  const r = await a.gravarEntrada({
+    source: estadoCom(CLIENTE_DO_CORE), input: {...ENTRADA, clientId: 'cli-core-9'},
+  });
+
+  const caminhos = f.chamadas.map(c => `${c.metodo} ${c.caminho}`);
+  assert.deepEqual(caminhos, ['GET /v1/me/tenants', 'POST /v1/vehicles', 'POST /v1/work-orders'],
+    'duplicou o cadastro do cliente escolhido');
+  const veiculo = f.chamadas.find(c => c.caminho === '/v1/vehicles');
+  assert.equal(veiculo.corpo.clientId, 'cli-core-9');
+  assert.equal(r.client.id, 'cli-core-9');
+  assert.equal(r.db.clients.length, 1, 'a projeção duplicou o cliente na tela');
+});
+
+test('A-18 cliente do Core escolhido e alterado: PATCH com If-Match da revisão conhecida', async () => {
+  const f = fetchFalso({
+    ...ROTAS_FELIZES,
+    'PATCH /v1/clients/cli-core-9': {status: 200, corpo: {
+      id: 'cli-core-9', name: 'Marina Prado', phone: '21900001111',
+      email: 'marina@exemplo.test', etag: '"4"',
+    }},
+  });
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  const r = await a.gravarEntrada({
+    source: estadoCom(CLIENTE_DO_CORE),
+    input: {...ENTRADA, clientId: 'cli-core-9', phone: '21900001111'},
+  });
+
+  const patch = f.chamadas.find(c => c.metodo === 'PATCH');
+  assert.ok(patch, 'a alteração do cadastro não foi enviada');
+  assert.equal(patch.cabecalhos['if-match'], '"3"');
+  assert.ok(patch.cabecalhos['idempotency-key']?.length >= 16);
+  assert.equal(patch.cabecalhos['x-tenant-id'], 'conta-dev');
+  assert.equal(patch.corpo.phone, '21900001111');
+  assert.ok(!f.chamadas.some(c => c.metodo === 'POST' && c.caminho === '/v1/clients'));
+
+  // A tela passa a conhecer a revisão nova, senão a próxima edição seria 412.
+  assert.equal(r.db.clients.length, 1);
+  assert.equal(r.db.clients[0].etag, '"4"');
+  assert.equal(r.db.clients[0].phone, '21900001111');
+});
+
+test('A-19 PATCH recusado (412) para tudo: nem veículo nem OS são gravados', async () => {
+  const f = fetchFalso({
+    ...ROTAS_FELIZES,
+    'PATCH /v1/clients/cli-core-9': {status: 412, corpo: {
+      code: 'PRECONDITION_FAILED', error: 'revisão obsoleta',
+    }},
+  });
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  await assert.rejects(() => a.gravarEntrada({
+    source: estadoCom(CLIENTE_DO_CORE),
+    input: {...ENTRADA, clientId: 'cli-core-9', name: 'Outro Nome'},
+  }), e => e.status === 412);
+  assert.ok(!f.chamadas.some(c => c.caminho === '/v1/vehicles' || c.caminho === '/v1/work-orders'),
+    'seguiu gravando depois de a edição do cliente ser recusada');
+});
+
+test('A-20 cliente LOCAL escolhido com Core ativo: cria no servidor, não edita id que ele não tem', async () => {
+  // Cliente do navegador não existe no servidor; PATCH nele seria 404 na
+  // melhor das hipóteses. A migração do acervo local é SPEC-010, não isto.
+  const f = fetchFalso(ROTAS_FELIZES);
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  await a.gravarEntrada({
+    source: estadoCom({id: 'CLI-local-1', name: 'Marina Prado', phone: '21998877665'}),
+    input: {...ENTRADA, clientId: 'CLI-local-1'},
+  });
+  assert.ok(f.chamadas.some(c => c.metodo === 'POST' && c.caminho === '/v1/clients'));
+  assert.ok(!f.chamadas.some(c => c.metodo === 'PATCH'));
+});
+
+test('A-21 cliente do Core sem revisão conhecida: recusa, em vez de duplicar ou sobrescrever', async () => {
+  const f = fetchFalso(ROTAS_FELIZES);
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  const antes = f.chamadas.length;
+  await assert.rejects(() => a.gravarEntrada({
+    source: estadoCom({...CLIENTE_DO_CORE, etag: undefined}),
+    input: {...ENTRADA, clientId: 'cli-core-9', name: 'Outro Nome'},
+  }), /revis/i);
+  assert.equal(f.chamadas.length, antes, 'gravou algo sem saber a revisão do cadastro');
 });
