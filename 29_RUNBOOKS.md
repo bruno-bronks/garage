@@ -350,7 +350,7 @@ gravando (A-01 de `36`, `adr/ADR-008`).
 ## Atualizar a VPS com migration nova — `updateClient` (`adr/ADR-016`)
 
 Procedimento para a migration `drizzle/pg/0003_cliente_revisao_e_retrato.sql`.
-**Estado: proposto, NÃO executado.** Os comandos rodam **na VPS** (`ssh garage-vps`), não no PowerShell.
+**Estado: executado em 30/11/2026.** O ensaio da tela passou; o rollback desta versão não foi ensaiado (ver `adr/ADR-016`, seção P3). Os comandos rodam **na VPS** (`ssh garage-vps`), não no PowerShell.
 
 ```bash
 # 1. Backup ANTES. Sem destino fora da VPS (OB-26), ele protege do erro de

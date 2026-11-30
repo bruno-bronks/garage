@@ -37,3 +37,19 @@ O contrato `07` declarava `PATCH /v1/clients/{clientId}` com `If-Match` e promet
 - `tests/cliente-edicao.test.mjs`: U-01 a U-08, RET-01, RET-02, MIG-05. Antes da implementação: 16 de 34 falhando, junto com os testes do adaptador. Depois: verde.
 - `tests/adaptador-core.test.mjs`: A-17 a A-21.
 - `tests/repositorio-postgres.test.mjs`: **PG-04h**. Sob `garage_app` com o escopo da conta A, um `UPDATE` cru na linha da conta B altera zero linhas. Roda no job `postgres` do CI; localmente fica `not_run` sem Docker.
+
+## P3 — ensaio em produção, 30/11/2026
+
+Executado pelo responsável na VPS (`garage.bronks.ia.br`), com o selo em **DADOS NO SERVIDOR**, nos commits `2d9583c`, `79d8ffa` e `bef955d`. A migration `drizzle/pg/0003` foi aplicada antes e conferida: 0 visitas sem retrato e 0 tabelas sem FORCE.
+
+| Verificação | Resultado no banco |
+|---|---|
+| Cliente escolhido na lista não duplica | `Teste P3` aparece **uma vez** |
+| A edição grava com revisão | `revisao = 2`, telefone novo `21991119980` |
+| O retrato da visita antiga não é reescrito | `TST1A11` mantém `21991119990`; `AVC3E66`, aberta depois da edição, tem `21991119980` |
+| A auditoria grava sem dado pessoal | `cliente.criar` (1), `veiculo.criar`, `visita.abrir`, **`cliente.atualizar` (2)**, `veiculo.criar`, `visita.abrir` |
+
+**O que NÃO ficou provado neste ensaio:**
+- **Rollback desta versão.** Não foi ensaiado. O rollback da flag (`CORE_DISABLED`) foi ensaiado em 16/11 e continua valendo, mas a volta para `706463b` com as colunas novas no banco não foi exercitada. Pelo AGENTS.md, o P3 desta fatia fica **parcial** até isso ser feito.
+- **Login trocando de conta em produção** (`79d8ffa`). As três sessões mais recentes são todas da mesma conta, então não há registro de login de uma conta com a sessão de outra ainda ativa depois do deploy. A prova existe só no PG-04i, no CI.
+- **Selo de alerta** (`bef955d`). Não foi observado laranja em produção; está coberto pelos testes A-22 a A-25.
