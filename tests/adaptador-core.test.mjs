@@ -485,3 +485,66 @@ test('A-21 cliente do Core sem revisão conhecida: recusa, em vez de duplicar ou
   }), /revis/i);
   assert.equal(f.chamadas.length, antes, 'gravou algo sem saber a revisão do cadastro');
 });
+
+// --- O modo local não pode ser silencioso quando o servidor está ali --------
+//
+// 30/11/2026: com a sessão expirada, e depois com a conta Google errada, a tela
+// caiu para "DADOS LOCAIS" sem dizer por quê. Duas entradas de ensaio foram
+// gravadas no navegador, e só a auditoria vazia no servidor mostrou isso.
+// "Não entrou", "entrou com conta sem oficina" e "servidor fora" eram o mesmo
+// selo — e só os dois primeiros se resolvem com um clique.
+
+const ROTA_LOGIN = '/v1/auth/login/google';
+
+test('A-22 detectar() devolve a CAUSA, não só o texto do motivo', async () => {
+  const casos = [
+    [{'GET /v1/me/tenants': {status: 401, corpo: {}}}, 'sem-sessao'],
+    [{'GET /v1/me/tenants': {status: 200, corpo: {items: []}}}, 'sem-oficina'],
+    [{'GET /v1/me/tenants': {status: 404, corpo: {code: 'CORE_DISABLED'}}}, 'indisponivel'],
+  ];
+  for (const [rotas, causa] of casos) {
+    const estado = await criarAdaptadorCore({fetch: fetchFalso(rotas)}).detectar();
+    assert.equal(estado.ativo, false);
+    assert.equal(estado.causa, causa);
+  }
+  const rede = await criarAdaptadorCore({fetch: async () => { throw new Error('offline'); }}).detectar();
+  assert.equal(rede.causa, 'inalcancavel');
+  const ok = await criarAdaptadorCore({fetch: fetchFalso(ROTAS_FELIZES)}).detectar();
+  assert.equal(ok.ativo, true);
+  assert.equal(ok.causa, null);
+});
+
+test('A-23 sem sessão: o selo avisa que grava no navegador e oferece ENTRAR', async () => {
+  const {rotuloDeOrigem} = await import('../public/core-adapter.mjs');
+  const r = rotuloDeOrigem({ativo: false, causa: 'sem-sessao'});
+  assert.match(r.texto, /LOCAIS/);
+  assert.match(r.texto, /ENTRAR/);
+  assert.equal(r.alerta, true);
+  assert.equal(r.acao?.href, ROTA_LOGIN);
+  assert.match(r.titulo, /navegador/i);
+});
+
+test('A-24 conta sem oficina: o selo diz isso e oferece TROCAR de conta', async () => {
+  const {rotuloDeOrigem} = await import('../public/core-adapter.mjs');
+  const r = rotuloDeOrigem({ativo: false, causa: 'sem-oficina'});
+  assert.match(r.texto, /SEM OFICINA/);
+  assert.match(r.texto, /TROCAR/);
+  assert.equal(r.alerta, true);
+  // O login força a escolha de conta (prompt=select_account), então a mesma
+  // rota serve para trocar.
+  assert.equal(r.acao?.href, ROTA_LOGIN);
+  assert.match(r.titulo, /navegador/i);
+});
+
+test('A-25 servidor fora ou Core desligado: selo local, sem prometer que entrar resolve', async () => {
+  const {rotuloDeOrigem} = await import('../public/core-adapter.mjs');
+  for (const causa of ['indisponivel', 'inalcancavel']) {
+    const r = rotuloDeOrigem({ativo: false, causa});
+    assert.match(r.texto, /LOCAIS/);
+    assert.equal(r.acao, null, `${causa}: botão de login que não resolve nada`);
+  }
+  // Compatibilidade: o booleano antigo (A-16) continua valendo.
+  assert.equal(rotuloDeOrigem(true).acao, null);
+  assert.equal(rotuloDeOrigem(true).alerta, false);
+  assert.equal(rotuloDeOrigem({ativo: true, causa: null}).texto, rotuloDeOrigem(true).texto);
+});

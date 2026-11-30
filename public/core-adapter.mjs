@@ -25,6 +25,7 @@
 // uma rota de recepção transacional no servidor — fatia futura.
 
 const ROTA_TENANTS = '/v1/me/tenants';
+const ROTA_LOGIN = '/v1/auth/login/google';
 
 /** Idempotency-Key: por rota, nunca repetida entre rotas da mesma entrada. */
 function chaveDeIdempotencia(rotulo) {
@@ -176,26 +177,26 @@ export function criarAdaptadorCore({
         const resposta = await buscar(ROTA_TENANTS, {credentials: 'same-origin'});
         if (resposta.status === 401 || resposta.status === 403) {
           ativo = false;
-          return {ativo: false, motivo: 'sem sessão autenticada no servidor (login não feito)'};
+          return {ativo: false, causa: 'sem-sessao', motivo: 'sem sessão autenticada no servidor (login não feito)'};
         }
         if (!resposta.ok) {
           ativo = false;
-          return {ativo: false, motivo: `Core indisponível (${resposta.status})`};
+          return {ativo: false, causa: 'indisponivel', motivo: `Core indisponível (${resposta.status})`};
         }
         dados = await resposta.json();
       } catch {
         ativo = false;
-        return {ativo: false, motivo: 'servidor inalcançável'};
+        return {ativo: false, causa: 'inalcancavel', motivo: 'servidor inalcançável'};
       }
 
       const primeira = (dados?.items ?? [])[0];
       if (!primeira?.tenantId) {
         ativo = false;
-        return {ativo: false, motivo: 'nenhuma oficina autorizada para este usuário'};
+        return {ativo: false, causa: 'sem-oficina', motivo: 'nenhuma oficina autorizada para este usuário'};
       }
       tenantId = primeira.tenantId;
       ativo = true;
-      return {ativo: true, tenantId, papel: primeira.role ?? null};
+      return {ativo: true, causa: null, tenantId, papel: primeira.role ?? null};
     },
 
     /** Atalho para teste: define a autoridade sem passar pela detecção. */
@@ -371,8 +372,41 @@ export function semRegistrosDoCore(db) {
  * Funcao pura de proposito: a manipulacao do DOM nao e testavel sem navegador,
  * a DECISAO e.
  */
-export function rotuloDeOrigem(ativo) {
-  return ativo
-    ? {texto: 'DADOS NO SERVIDOR', titulo: 'Gravado no servidor, com isolamento por oficina.'}
-    : {texto: 'DADOS LOCAIS', titulo: 'Gravado neste navegador. Sem sincronizacao entre computadores.'};
+export function rotuloDeOrigem(estado) {
+  // Aceita o booleano antigo (A-16) ou o estado de `detectar()`.
+  const {ativo, causa} = typeof estado === 'object' && estado !== null
+    ? estado : {ativo: Boolean(estado), causa: null};
+
+  if (ativo) {
+    return {
+      texto: 'DADOS NO SERVIDOR', titulo: 'Gravado no servidor, com isolamento por oficina.',
+      acao: null, alerta: false,
+    };
+  }
+  // 30/11/2026: estes dois casos eram o mesmo "DADOS LOCAIS" mudo, e duas
+  // entradas de ensaio foram parar no navegador sem ninguém notar. São os
+  // únicos que um clique resolve, então são os únicos com ação. O login força
+  // a escolha de conta (prompt=select_account), por isso serve para trocar.
+  if (causa === 'sem-sessao') {
+    return {
+      texto: 'DADOS LOCAIS · ENTRAR',
+      titulo: 'Você não entrou no servidor: o que gravar agora fica só neste navegador. Clique para entrar.',
+      acao: {href: ROTA_LOGIN, texto: 'Entrar'}, alerta: true,
+    };
+  }
+  if (causa === 'sem-oficina') {
+    return {
+      texto: 'CONTA SEM OFICINA · TROCAR',
+      titulo: 'Esta conta Google não tem oficina vinculada: o que gravar agora fica só neste navegador. '
+        + 'Clique para entrar com outra conta.',
+      acao: {href: ROTA_LOGIN, texto: 'Trocar de conta'}, alerta: true,
+    };
+  }
+  // Servidor fora ou Core desligado: entrar não resolve, e oferecer o botão
+  // seria prometer o que não acontece.
+  return {
+    texto: 'DADOS LOCAIS',
+    titulo: 'Gravado neste navegador. Sem sincronizacao entre computadores.',
+    acao: null, alerta: false,
+  };
 }
