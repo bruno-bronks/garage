@@ -50,6 +50,13 @@ Executado pelo responsável na VPS (`garage.bronks.ia.br`), com o selo em **DADO
 | A auditoria grava sem dado pessoal | `cliente.criar` (1), `veiculo.criar`, `visita.abrir`, **`cliente.atualizar` (2)**, `veiculo.criar`, `visita.abrir` |
 
 **O que NÃO ficou provado neste ensaio:**
-- **Rollback desta versão.** Não foi ensaiado. O rollback da flag (`CORE_DISABLED`) foi ensaiado em 16/11 e continua valendo, mas a volta para `706463b` com as colunas novas no banco não foi exercitada. Pelo AGENTS.md, o P3 desta fatia fica **parcial** até isso ser feito.
 - **Login trocando de conta em produção** (`79d8ffa`). As três sessões mais recentes são todas da mesma conta, então não há registro de login de uma conta com a sessão de outra ainda ativa depois do deploy. A prova existe só no PG-04i, no CI.
 - **Selo de alerta** (`bef955d`). Não foi observado laranja em produção; está coberto pelos testes A-22 a A-25.
+
+### Rollback ensaiado — 30/11/2026
+
+`git checkout 706463b` e reinício na VPS: o serviço ficou `active`, `/v1/auth/sessao` respondeu `401` sem sessão e a tela detectou o servidor (selo **DADOS NO SERVIDOR**). O código antigo roda sobre o schema novo sem erro, porque as colunas são aditivas.
+
+**Risco achado no ensaio:** o código antigo não grava `visita.cliente_nome`/`cliente_telefone`. Uma visita aberta durante o rollback fica **sem retrato**, e a trava da migration não roda de novo. Por isso, ao voltar para a versão atual, o procedimento do runbook reaplica o preenchimento e confere que sobram zero visitas sem retrato. Nesse caso o retrato vem do cadastro do momento da volta, e não da entrada. É aceitável só porque essa janela é curta e conhecida.
+
+Não ensaiado: gravar uma visita durante o rollback. O risco acima foi deduzido do código, não observado.

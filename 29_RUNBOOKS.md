@@ -387,3 +387,14 @@ As colunas novas são aditivas e o código antigo não as lê, então o schema n
 precisa ser revertido. Se for preciso reverter mesmo assim:
 `ALTER TABLE cliente DROP COLUMN revisao; ALTER TABLE visita DROP COLUMN cliente_nome, DROP COLUMN cliente_telefone;`.
 Isso perde os retratos gravados depois da migration.
+
+**Ao voltar para a versão atual depois de um rollback**, rode o preenchimento de novo. O código antigo abre visitas sem retrato:
+
+```bash
+cd /opt/garage && sudo git checkout main && sudo git pull --ff-only
+sudo -u postgres psql -d garage -c "UPDATE visita v SET cliente_nome = c.nome, cliente_telefone = c.telefone FROM cliente c WHERE c.id = v.cliente_id AND v.cliente_nome IS NULL"
+sudo -u postgres psql -d garage -tAc "SELECT count(*) FROM visita WHERE cliente_nome IS NULL"   # espera 0
+sudo systemctl restart garage && sleep 2 && systemctl is-active garage && git log --oneline -1
+```
+
+Rollback para `706463b` ensaiado em 30/11/2026: `active`, 401 sem sessão, tela detectando o servidor.
