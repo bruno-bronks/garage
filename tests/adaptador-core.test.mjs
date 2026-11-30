@@ -684,3 +684,96 @@ test('A-30 a entrada gravada entra na projeção; o estado da aplicação só ga
   assert.deepEqual(proximo.clients, [{id: 'CLI-local'}]);
   assert.match(proximo.history[0].text, /OFI202600007/);
 });
+
+// --- ADR-018: comandos da OS do servidor pela tela ----------------------------
+
+function servidorDeComandos({os = OS_S, respostaComando = null, depois = null} = {}) {
+  const estado = {os: {...os, repairConfirmedAt: null}};
+  const f = async (url, init = {}) => {
+    const caminho = new URL(url, 'https://local.test').pathname;
+    const metodo = (init.method ?? 'GET').toUpperCase();
+    f.chamadas.push({caminho, metodo, corpo: init.body ? JSON.parse(init.body) : null,
+      cabecalhos: Object.fromEntries(new Headers(init.headers ?? {}))});
+    const json = (corpo, status = 200) => new Response(JSON.stringify(corpo), {status});
+    if (caminho === '/v1/me/tenants') return json({items: [{tenantId: 'conta-dev', role: 'gestor'}]});
+    if (caminho === '/v1/clients') return json({items: [CLI_S], nextCursor: null});
+    if (caminho === '/v1/vehicles') return json({items: [VEI_S], nextCursor: null});
+    if (caminho === '/v1/work-orders-list') return json({items: [estado.os], nextCursor: null});
+    if (metodo === 'POST' && caminho.endsWith('/commands')) {
+      if (respostaComando) return json(respostaComando.corpo, respostaComando.status);
+      const rev = estado.os.revision + 1;
+      estado.os = {...estado.os, ...(depois ?? {}), revision: rev, etag: `"${rev}"`};
+      return json({commandId: 'c', outcome: 'applied', workOrderId: os.id, revision: rev, eventIds: [], etag: `"${rev}"`});
+    }
+    if (metodo === 'GET' && caminho === `/v1/work-orders/${os.id}`) return json(estado.os);
+    if (metodo === 'POST' && caminho.endsWith('/close')) return json({visitId: os.visitId, closed: true, openOrders: 0});
+    return json({}, 404);
+  };
+  f.chamadas = [];
+  return f;
+}
+
+async function prontoComComandos(opcoes) {
+  const f = servidorDeComandos(opcoes);
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  await a.carregar();
+  return {a, f};
+}
+
+test('A-31 comando sai no formato do contrato, com a etag da projeção, e a projeção é relida', async () => {
+  const {a, f} = await prontoComComandos({depois: {repairConfirmedAt: '2026-11-30T12:00:00.000Z'}});
+  assert.equal(a.papel, 'gestor');
+  await a.executarComando({ordemId: 'os-s1', acao: 'confirmar'});
+
+  const c = f.chamadas.find(x => x.metodo === 'POST' && x.caminho.endsWith('/commands'));
+  assert.equal(c.corpo.type, 'ConfirmRepair');
+  assert.ok(c.corpo.commandId, 'sem commandId');
+  assert.equal(c.corpo.command, undefined, 'ainda manda o formato antigo');
+  assert.equal(c.cabecalhos['if-match'], '"1"');
+  assert.ok(c.cabecalhos['idempotency-key']?.length >= 16);
+  const os = a.vistaDaRecepcao({history: []}).workOrders[0];
+  assert.equal(os.repairConfirmedAt, '2026-11-30T12:00:00.000Z', 'a projeção não refletiu o servidor');
+  assert.equal(os.etag, '"2"');
+});
+
+test('A-32 entregar exige a declaração ANTES de chamar; com ela, manda checklist e tenta encerrar a visita', async () => {
+  const {a, f} = await prontoComComandos({depois: {status: 'delivered'}});
+  const antes = f.chamadas.length;
+  await assert.rejects(() => a.executarComando({ordemId: 'os-s1', acao: 'entregar', entregueA: 'Rogério'}),
+    e => e.codigo === 'PAYMENT_DECLARATION_REQUIRED');
+  await assert.rejects(() => a.executarComando({ordemId: 'os-s1', acao: 'entregar', pagamentoAcertado: true}),
+    /retirou/i);
+  assert.equal(f.chamadas.length, antes, 'chamou o servidor sem a declaração');
+
+  await assert.rejects(() => a.executarComando({ordemId: 'os-s1', acao: 'entregar', entregueA: 'Rogério',
+    pagamentoAcertado: true, checklist: {qualityReviewed: true, itemsReturned: false, instructionsGiven: true}}),
+  e => e.codigo === 'CHECKLIST_INCOMPLETE', 'o adaptador preencheu o checklist que ninguém marcou');
+  assert.equal(f.chamadas.length, antes, 'chamou o servidor com checklist incompleto');
+
+  const r = await a.executarComando({ordemId: 'os-s1', acao: 'entregar', entregueA: 'Rogério', pagamentoAcertado: true,
+    checklist: {qualityReviewed: true, itemsReturned: true, instructionsGiven: true}});
+  const c = f.chamadas.find(x => x.metodo === 'POST' && x.caminho.endsWith('/commands'));
+  assert.equal(c.corpo.type, 'DeliverOrder');
+  assert.deepEqual(c.corpo.payload, {
+    releasedTo: 'Rogério', paymentSettledOutsideSystem: true,
+    checklist: {qualityReviewed: true, itemsReturned: true, instructionsGiven: true},
+  });
+  assert.ok(f.chamadas.some(x => x.caminho === `/v1/visits/${OS_S.visitId}/close`), 'não tentou encerrar a visita');
+  assert.deepEqual(r.visita, {encerrada: true, abertas: 0});
+});
+
+test('A-33 cancelar sem motivo não chama o servidor', async () => {
+  const {a, f} = await prontoComComandos();
+  const antes = f.chamadas.length;
+  await assert.rejects(() => a.executarComando({ordemId: 'os-s1', acao: 'cancelar', motivo: '  '}), /motivo/i);
+  assert.equal(f.chamadas.length, antes);
+});
+
+test('A-34 412 (outra aba mexeu): recarrega a projeção e avisa, sem tentar de novo', async () => {
+  const {a, f} = await prontoComComandos({respostaComando: {status: 412, corpo: {code: 'PRECONDITION_FAILED', error: 'obsoleta'}}});
+  const listasAntes = f.chamadas.filter(x => x.caminho === '/v1/work-orders-list').length;
+  await assert.rejects(() => a.executarComando({ordemId: 'os-s1', acao: 'confirmar'}), e => e.codigo === 'STALE');
+  assert.equal(f.chamadas.filter(x => x.caminho.endsWith('/commands')).length, 1, 'tentou de novo às cegas');
+  assert.ok(f.chamadas.filter(x => x.caminho === '/v1/work-orders-list').length > listasAntes, 'não recarregou');
+});

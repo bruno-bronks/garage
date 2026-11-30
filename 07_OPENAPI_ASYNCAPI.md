@@ -12,6 +12,7 @@
 > - `POST /v1/visits/{visitId}/work-orders` e `POST /v1/visits/{visitId}/close`. As funções `acrescentarOS` e `encerrarVisitaSePronta` existiam no repositório e eram testadas lá, mas **não tinham caminho HTTP** — descoberto tentando criar a segunda OS pelo navegador. Função sem rota é função que o sistema não tem. O contrato passou de 15 para 17 operações.
 > - `CreateWorkOrder` não declarava `plate` nem `type`, e tem `additionalProperties: false`: o contrato recusava exatamente o corpo que a implementação exige. Ambos acrescentados como obrigatórios.
 > - `/v1/clients` e `/v1/vehicles` saíram do catálogo e viraram implementação (`createClient`, `listClients`, `createVehicle`, `listVehicles`). `updateClient` continuava **declarado e não implementado** (implementado em 27/11/2026, ver acima). Sem essas rotas a tela de recepção não teria como falar com o Core: `abrirVisitaComOS` exige cliente e veículo que já existam, e o formulário atual digita os três de uma vez.
+> - **30/11/2026 — ADR-018.** A rota de comandos divergia do contrato inteiro (campo `command` em vez de `type`/`commandId`/`payload`, checklist do `DeliverOrder` ignorado, `CommandResult` sem `workOrderId`/`eventIds`). Implementação alinhada ao contrato. `ConfirmRepair` e `CancelOrder` — os comandos reais da F-01 — entram aqui. `DeliverOrder` exige `paymentSettledOutsideSystem: true`, uma declaração e não uma verificação, enquanto não houver ledger. `WorkOrderView` ganha `repairConfirmedAt`, `deliveredAt`, `deliveredWithoutSegregation`, `deliveredWithoutBalanceCheck`.
 > - **30/11/2026 — ADR-017.** `CreateWorkOrder.odometerKm` (opcional) e `WorkOrderView.odometerKm`/`clientSnapshot`. `listWorkOrders` e `getWorkOrder` passam a devolver o `WorkOrderView` **completo** — antes `listWorkOrders` omitia seis campos obrigatórios (`clientId`, `vehicleId`, `complaint`, `keysReceived`, `reportedReceivedAt`, `serverReceivedAt`) e `getWorkOrder` omitia `clientId`/`vehicleId`, sem que nada acusasse. As três listagens passam a honrar `nextCursor` (200 por página); o cursor carrega a conta e é recusado em outra.
 > - **27/11/2026 — `updateClient` implementado** (ADR-016). `cliente` ganhou `revisao`; `ClientView` volta a **exigir** `etag`, agora com revisão gravada por trás. O `clientSnapshot` prometido na descrição da operação passou a existir de fato: `visita.cliente_nome` e `visita.cliente_telefone`, gravados na entrada e nunca reescritos pela edição. Antes disso a promessa era falsa — não havia retrato, só `cliente_id`. A precondição entra no hash da idempotência: mesma chave com outro `If-Match` é 409. `VehicleView` segue sem `etag`.
 > - `ClientView` e `VehicleView` **deixaram de exigir `etag`**: nenhum dos dois tem coluna de revisão, e emitir um ETag que não guarda nada seria pior que não emitir. O campo continua descrito, para quando `updateClient` existir com `If-Match` de verdade.
@@ -812,6 +813,24 @@ components:
           type:
           - integer
           - 'null'
+        repairConfirmedAt:
+          description: Instante do ConfirmRepair; nulo enquanto nao confirmado.
+          type:
+          - string
+          - 'null'
+          format: date-time
+        deliveredAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        deliveredWithoutSegregation:
+          description: Entrega pelo mesmo usuario que confirmou, numa conta de um
+            usuario so (doc 38). Excecao visivel, nao silenciosa.
+          type: boolean
+        deliveredWithoutBalanceCheck:
+          description: Entrega com pagamento DECLARADO, nao verificado (ADR-018).
+          type: boolean
         clientSnapshot:
           description: Quem trouxe o veiculo, como era o cadastro NA ENTRADA
             (ADR-016). Nao muda quando o cliente e editado.
@@ -860,6 +879,10 @@ components:
         eventIds:
           type: array
           items: *id010
+        etag:
+          description: ETag da revisao resultante, para o proximo If-Match.
+          type: string
+          pattern: ^"[0-9]+"$
       required:
       - commandId
       - outcome
@@ -1318,9 +1341,57 @@ components:
               - itemsReturned
               - instructionsGiven
             notes: *id011
+            paymentSettledOutsideSystem:
+              description: DECLARACAO, nao verificacao (ADR-018). Sem ledger (SPEC-008),
+                o gestor afirma que o pagamento foi acertado fora do sistema; fica
+                gravado na OS e na auditoria. Substituida pela verificacao real de
+                saldo exigida pela FR-020 quando o ledger existir.
+              type: boolean
+              const: true
           required:
           - releasedTo
           - checklist
+          - paymentSettledOutsideSystem
+      required:
+      - commandId
+      - type
+      - payload
+    ConfirmRepair:
+      description: Confirma o reparo. Nao entrega; a entrega e um segundo ato (FR-018, doc 38).
+      type: object
+      additionalProperties: false
+      properties:
+        commandId: *id010
+        type:
+          type: string
+          const: ConfirmRepair
+        payload:
+          type: object
+          additionalProperties: false
+          properties:
+            notes: *id011
+      required:
+      - commandId
+      - type
+    CancelOrder:
+      description: Anula a OS aberta por engano ou abandonada (FR-003a, Q9). Cancelar nao e entregar.
+      type: object
+      additionalProperties: false
+      properties:
+        commandId: *id010
+        type:
+          type: string
+          const: CancelOrder
+        payload:
+          type: object
+          additionalProperties: false
+          properties:
+            reason:
+              type: string
+              minLength: 1
+              maxLength: 2000
+          required:
+          - reason
       required:
       - commandId
       - type
@@ -1338,6 +1409,8 @@ components:
       - $ref: '#/components/schemas/RecordReceipt'
       - $ref: '#/components/schemas/ReverseReceipt'
       - $ref: '#/components/schemas/DeliverOrder'
+      - $ref: '#/components/schemas/ConfirmRepair'
+      - $ref: '#/components/schemas/CancelOrder'
       discriminator:
         propertyName: type
         mapping:
@@ -1352,6 +1425,8 @@ components:
           RecordReceipt: '#/components/schemas/RecordReceipt'
           ReverseReceipt: '#/components/schemas/ReverseReceipt'
           DeliverOrder: '#/components/schemas/DeliverOrder'
+          ConfirmRepair: '#/components/schemas/ConfirmRepair'
+          CancelOrder: '#/components/schemas/CancelOrder'
     MembershipList:
       type: object
       additionalProperties: false

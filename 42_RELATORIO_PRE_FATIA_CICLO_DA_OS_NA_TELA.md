@@ -1,6 +1,6 @@
 # 42 — Relatório pré-fatia: ciclo da OS do servidor na tela
 
-Exigido pelo `AGENTS.md` antes de qualquer código. Nada abaixo foi implementado.
+Exigido pelo `AGENTS.md` antes de qualquer código. **30/11/2026: Q1 = A; decisões no `adr/ADR-018`.** A declaração de pagamento ausente é 400 (violação de schema), e não o 409 previsto em D6.
 
 | Campo | Valor |
 |---|---|

@@ -15,6 +15,9 @@ import {
 } from '../lib/core/repositorio.mjs';
 
 const AGORA = '2026-11-09T12:00:00.000Z';
+// ADR-018: a entrega exige quem retirou e a DECLARACAO de pagamento. So o
+// corpo das chamadas muda; nenhuma assercao destes testes foi alterada.
+const ENTREGA = {entregueA: 'Quem retirou', pagamentoAcertadoForaDoSistema: true};
 const DEPOIS = '2026-11-09T18:00:00.000Z';
 
 async function montar({segundoUsuario = true} = {}) {
@@ -73,7 +76,7 @@ test('L-02 entregar exige confirmação prévia', async () => {
   try {
     const os = await repo.abrirVisitaComOS(entrada(contas.A));
     await assert.rejects(
-      () => repo.entregar({
+      () => repo.entregar({...ENTREGA, 
         contaId: contas.A.contaId, atorId: contas.A.usuarioId, ordemId: os.ordemId,
         revisaoEsperada: 1, ...comum,
       }),
@@ -94,7 +97,7 @@ test('L-03 quatro olhos: quem confirmou não entrega, havendo outro usuário', a
       revisaoEsperada: 1, ...comum,
     });
     await assert.rejects(
-      () => repo.entregar({
+      () => repo.entregar({...ENTREGA, 
         contaId: contas.A.contaId, atorId: contas.A.usuarioId, ordemId: os.ordemId,
         revisaoEsperada: 2, ...comum,
       }),
@@ -109,7 +112,7 @@ test('L-04 usuário diferente entrega, e a entrega NÃO é marcada como sem segr
   const {repo, contas, banco} = await montar();
   try {
     const os = await abrirEConfirmar(repo, contas, 'user-R');
-    await repo.entregar({
+    await repo.entregar({...ENTREGA, 
       contaId: contas.A.contaId, atorId: contas.A.usuarioId, ordemId: os.ordemId,
       revisaoEsperada: 2, ...comum,
     });
@@ -134,7 +137,7 @@ test('L-05 conta de usuário único entrega, mas a exceção fica REGISTRADA', a
       contaId: contas.A.contaId, atorId: contas.A.usuarioId, ordemId: os.ordemId,
       revisaoEsperada: 1, ...comum,
     });
-    await repo.entregar({
+    await repo.entregar({...ENTREGA, 
       contaId: contas.A.contaId, atorId: contas.A.usuarioId, ordemId: os.ordemId,
       revisaoEsperada: 2, ...comum,
     });
@@ -155,7 +158,7 @@ test('L-06 revisor não entrega: liberação é de gestor', async () => {
   try {
     const os = await abrirEConfirmar(repo, contas, contas.A.usuarioId);
     await assert.rejects(
-      () => repo.entregar({
+      () => repo.entregar({...ENTREGA, 
         contaId: contas.A.contaId, atorId: 'user-R', ordemId: os.ordemId,
         revisaoEsperada: 2, ...comum,
       }),
@@ -243,10 +246,10 @@ test('Q4 não existe transição que encerre a OS sem entrega ou cancelamento', 
     // não há método de "encerrar"; e status arbitrário não é aceito
     assert.equal(typeof repo.encerrarOS, 'undefined');
     await assert.rejects(
-      () => repo.entregar({
+      () => repo.entregar({...ENTREGA, 
         contaId: contas.A.contaId, atorId: contas.A.usuarioId, ordemId: os.ordemId,
         revisaoEsperada: 2, status: 'closed', ...comum,
-      }).then(() => repo.entregar({
+      }).then(() => repo.entregar({...ENTREGA, 
         contaId: contas.A.contaId, atorId: contas.A.usuarioId, ordemId: os.ordemId,
         revisaoEsperada: 3, ...comum,
       })),
@@ -269,7 +272,7 @@ test('OB-12 visita com OFI entregue e PIN aberta NÃO libera o veículo', async 
       contaId: contas.A.contaId, atorId: 'user-R', ordemId: ofi.ordemId,
       revisaoEsperada: 1, ...comum,
     });
-    await repo.entregar({
+    await repo.entregar({...ENTREGA, 
       contaId: contas.A.contaId, atorId: contas.A.usuarioId, ordemId: ofi.ordemId,
       revisaoEsperada: 2, ...comum,
     });
@@ -332,7 +335,7 @@ test('NFR-011 cada transição grava auditoria com ator, OS e revisão', async (
   const {repo, contas, banco} = await montar();
   try {
     const os = await abrirEConfirmar(repo, contas, 'user-R');
-    await repo.entregar({
+    await repo.entregar({...ENTREGA, 
       contaId: contas.A.contaId, atorId: contas.A.usuarioId, ordemId: os.ordemId,
       revisaoEsperada: 2, ...comum,
     });

@@ -72,6 +72,7 @@ export function criarAdaptadorCore({
 } = {}) {
   let ativo = false;
   let tenantId = null;
+  let papel = null;
 
   // ADR-017, Q1 = A: o que veio do servidor mora AQUI, e não em
   // db.vehicles/db.workOrders. Nove telas legadas escrevem nessas coleções; o
@@ -247,11 +248,96 @@ export function criarAdaptadorCore({
         return {ativo: false, causa: 'sem-oficina', motivo: 'nenhuma oficina autorizada para este usuário'};
       }
       tenantId = primeira.tenantId;
+      papel = primeira.role ?? null;
       ativo = true;
       return {ativo: true, causa: null, tenantId, papel: primeira.role ?? null};
     },
 
     get estadoDaCarga() { return estadoDaCarga; },
+
+    /** Papel na oficina, de /v1/me/tenants. Para ESCONDER botões, não para autorizar. */
+    get papel() { return papel; },
+
+    /**
+     * Executa um comando sobre uma OS do servidor (ADR-018) e relê a OS.
+     *
+     * As recusas ANTES de chamar existem para a tela não mandar o que o
+     * servidor recusaria de qualquer forma. Não substituem a validação dele.
+     *
+     * `entregar` exige `pagamentoAcertado === true`: é a DECLARAÇÃO do gestor
+     * de que o pagamento foi acertado fora do sistema. Não é verificação; o
+     * sistema ainda não tem ledger (SPEC-008).
+     */
+    async executarComando({ordemId, acao, motivo = null, entregueA = null, pagamentoAcertado = false, checklist = null}) {
+      if (!ativo) throw new ErroDoCore('O Core não está ativo nesta sessão.');
+      const os = projecao.workOrders.find(o => o.id === ordemId);
+      if (!os) throw new ErroDoCore('OS não encontrada na lista carregada do servidor.', {codigo: 'NOT_FOUND'});
+
+      let corpo;
+      if (acao === 'confirmar') {
+        corpo = {type: 'ConfirmRepair'};
+      } else if (acao === 'cancelar') {
+        if (!texto(motivo)) throw new ErroDoCore('Informe o motivo do cancelamento.', {codigo: 'BAD_REQUEST'});
+        corpo = {type: 'CancelOrder', payload: {reason: texto(motivo)}};
+      } else if (acao === 'entregar') {
+        if (pagamentoAcertado !== true) {
+          throw new ErroDoCore(
+            'Para liberar a entrega, confirme que o pagamento foi acertado fora do sistema. '
+            + 'O sistema ainda não verifica saldo.',
+            {codigo: 'PAYMENT_DECLARATION_REQUIRED'},
+          );
+        }
+        if (!texto(entregueA)) throw new ErroDoCore('Informe quem retirou o veículo.', {codigo: 'BAD_REQUEST'});
+        // O checklist é o que UMA PESSOA conferiu. Preenchê-lo aqui com `true`
+        // fixo seria o sistema afirmar o que ninguém marcou.
+        const c = checklist ?? {};
+        if (c.qualityReviewed !== true || c.itemsReturned !== true || c.instructionsGiven !== true) {
+          throw new ErroDoCore('Marque os três itens do checklist de entrega.', {codigo: 'CHECKLIST_INCOMPLETE'});
+        }
+        corpo = {
+          type: 'DeliverOrder',
+          payload: {
+            releasedTo: texto(entregueA), paymentSettledOutsideSystem: true,
+            checklist: {qualityReviewed: true, itemsReturned: true, instructionsGiven: true},
+          },
+        };
+      } else {
+        throw new ErroDoCore(`Ação desconhecida: ${acao}`, {codigo: 'BAD_REQUEST'});
+      }
+      corpo.commandId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+
+      try {
+        await pedir(`/v1/work-orders/${encodeURIComponent(ordemId)}/commands`, {
+          metodo: 'POST', rotulo: `cmd-${acao}`, ifMatch: os.etag, corpo,
+        });
+      } catch (erro) {
+        if (erro?.status === 412) {
+          // Outra aba ou pessoa mexeu na OS. Recarrega e AVISA; tentar de novo
+          // com a etag nova seria aplicar um comando sobre um estado que quem
+          // clicou não viu.
+          await this.carregar().catch(() => {});
+          throw new ErroDoCore(
+            'Esta OS foi alterada em outro lugar. A lista foi recarregada: confira e repita, se ainda fizer sentido.',
+            {codigo: 'STALE', status: 412},
+          );
+        }
+        throw erro;
+      }
+
+      const atual = osParaTela(await pedir(`/v1/work-orders/${encodeURIComponent(ordemId)}`, {metodo: 'GET'}));
+      upsert(projecao.workOrders, atual);
+      const veiculo = projecao.vehicles.find(v => v.id === atual.vehicleId);
+      if (veiculo) veiculo.status = SITUACAO_DA_OS[atual.status] ?? veiculo.status;
+
+      // FR-020: a saída física é da VISITA. Depois de entregar ou cancelar,
+      // tenta encerrar e diz o resultado; não encerrar não é erro.
+      let visita = null;
+      if (atual.status !== 'open') {
+        const r = await pedir(`/v1/visits/${encodeURIComponent(atual.visitId)}/close`, {metodo: 'POST', rotulo: 'visita'});
+        visita = {encerrada: Boolean(r?.closed), abertas: Number(r?.openOrders ?? 0)};
+      }
+      return {os: atual, visita};
+    },
 
     /**
      * Carrega do servidor o que a recepção mostra: clientes, veículos e OS.
@@ -283,14 +369,7 @@ export function criarAdaptadorCore({
           status: SITUACAO_DA_OS[ultimaOS.get(v.id)?.status] ?? null,
           origem: 'core',
         }));
-        projecao.workOrders = ordens.map(o => ({
-          id: o.id, number: o.number, type: o.type, visitId: o.visitId, status: o.status,
-          revision: o.revision, etag: o.etag, clientId: o.clientId, vehicleId: o.vehicleId,
-          enteredAt: o.reportedReceivedAt, complaint: o.complaint, receivedBy: o.receivedBy ?? null,
-          keys: o.keysReceived, fuel: o.fuel ?? null, belongings: o.belongings ?? null,
-          notes: o.notes ?? null, km: o.odometerKm ?? null, clientSnapshot: o.clientSnapshot ?? null,
-          origem: 'core',
-        }));
+        projecao.workOrders = ordens.map(osParaTela);
         estadoDaCarga = 'ok';
         return {clientes: clientes.length, veiculos: veiculos.length, ordens: ordens.length};
       } catch (erro) {
@@ -437,6 +516,22 @@ export function criarAdaptadorCore({
       resultado.db = source ? vistaComHistorico(source, resultado) : null;
       return resultado;
     },
+  };
+}
+
+/** A OS do servidor (`WorkOrderView`) no formato que a tela legada lê. */
+function osParaTela(o) {
+  return {
+    id: o.id, number: o.number, type: o.type, visitId: o.visitId, status: o.status,
+    revision: o.revision, etag: o.etag, clientId: o.clientId, vehicleId: o.vehicleId,
+    enteredAt: o.reportedReceivedAt, complaint: o.complaint, receivedBy: o.receivedBy ?? null,
+    keys: o.keysReceived, fuel: o.fuel ?? null, belongings: o.belongings ?? null,
+    notes: o.notes ?? null, km: o.odometerKm ?? null, clientSnapshot: o.clientSnapshot ?? null,
+    cancellationReason: o.cancellationReason ?? null,
+    repairConfirmedAt: o.repairConfirmedAt ?? null, deliveredAt: o.deliveredAt ?? null,
+    deliveredWithoutSegregation: o.deliveredWithoutSegregation === true,
+    deliveredWithoutBalanceCheck: o.deliveredWithoutBalanceCheck === true,
+    origem: 'core',
   };
 }
 

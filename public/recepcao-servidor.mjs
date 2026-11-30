@@ -62,3 +62,24 @@ export function textosDoModo(servidor) {
       aviso: 'Os dados permanecem neste navegador.',
     };
 }
+
+/**
+ * Ações que a tela OFERECE para uma OS do servidor (ADR-018). Espelha as regras
+ * do repositório para não mostrar botão que o servidor recusaria, mas NÃO é
+ * autorização: o servidor confere papel, estado e revisão de novo.
+ *
+ *   confirmar: OS aberta, reparo ainda não confirmado; gestor ou revisor.
+ *   entregar:  OS aberta e confirmada; só gestor.
+ *   cancelar:  OS aberta; só gestor.
+ */
+export function acoesDaOS(os, papel) {
+  if (os?.origem !== 'core' || os.status !== 'open') return [];
+  if (papel !== 'gestor' && papel !== 'revisor') return [];
+  const acoes = [];
+  if (!os.repairConfirmedAt) acoes.push('confirmar');
+  if (papel === 'gestor') {
+    if (os.repairConfirmedAt) acoes.push('entregar');
+    acoes.push('cancelar');
+  }
+  return acoes;
+}

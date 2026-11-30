@@ -430,3 +430,30 @@ sudo systemctl restart garage && sleep 2 && systemctl is-active garage
 4. Conferir que `SELECT placa, km_entrada FROM visita ORDER BY entrada_servidor` mostra a km de cada entrada, e que `SELECT count(*) FROM veiculo` **não** subiu.
 
 **Rollback:** `git checkout 0703d84 && systemctl restart garage`. A coluna é aditiva. Visitas abertas durante o rollback ficam sem `km_entrada`. Ao voltar, rode `UPDATE visita v SET km_entrada = ve.km FROM veiculo ve WHERE ve.id = v.veiculo_id AND v.km_entrada IS NULL`. É seguro porque o código antigo cria veículo novo a cada entrada, e a km dele é a daquela entrada.
+
+## Atualizar a VPS — ciclo da OS na tela e entrega declarada (`adr/ADR-018`)
+
+Migration `drizzle/pg/0005_entrega_declarada.sql`. **Estado: proposto, NÃO executado.** Os comandos rodam **na VPS** (`ssh garage-vps`).
+
+```bash
+sudo /usr/local/bin/garage-backup.sh
+cd /opt/garage && sudo git pull --ff-only && git log --oneline -1
+sudo -u postgres psql -d garage -v ON_ERROR_STOP=1 -f /opt/garage/drizzle/pg/0005_entrega_declarada.sql
+sudo -u postgres psql -d garage -tAc "SELECT count(*) FROM ordem_servico WHERE status='delivered' AND entrega_sem_saldo_verificado=0"   # espera 0
+sudo systemctl restart garage && sleep 2 && systemctl is-active garage
+```
+
+**P3, ensaio na tela** (Ctrl+F5, selo em DADOS NO SERVIDOR). Abra uma OS do servidor em **Abrir OS**:
+1. **Confirmar reparo**: a situação passa a mostrar "Reparo confirmado em…".
+2. Abra a OS de novo. Em **Liberar entrega**, tente sem marcar a declaração de pagamento: a tela recusa. Marque os três itens do checklist, a declaração e quem retirou, e libere.
+3. O aviso deve dizer "Visita encerrada: o veículo saiu do pátio" (ou quantas OS ainda seguram a visita).
+4. Na VPS:
+
+```bash
+sudo -u postgres psql -d garage -c "SELECT numero, status, entregue_a, entrega_sem_saldo_verificado, entrega_sem_segregacao FROM ordem_servico ORDER BY criado_em DESC LIMIT 3"
+sudo -u postgres psql -d garage -c "SELECT acao FROM auditoria ORDER BY instante DESC LIMIT 4"
+```
+
+O esperado é a OS com `delivered`, `entregue_a` preenchido e as duas marcas em `1`, e na auditoria `os.entregar` e `os.entregar.sem_segregacao`, **sem** o nome de quem retirou.
+
+**Rollback:** `git checkout 9788fbb && systemctl restart garage`. As colunas são aditivas. **Atenção:** o código antigo entrega sem a declaração e grava `entrega_sem_saldo_verificado = 0`, o que é falso. Ao voltar, rode `UPDATE ordem_servico SET entrega_sem_saldo_verificado = 1 WHERE status = 'delivered'`. É verdade para toda entrega já feita, porque nenhuma verificou saldo.

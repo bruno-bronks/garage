@@ -148,7 +148,7 @@ test('PG-04e ciclo de vida e quatro olhos valem igual em PostgreSQL',
       assert.equal(c.revisao, 2);
 
       // Conta A tem um único usuário ativo: entrega é permitida, mas marcada.
-      const e = await como(contas.A, repo => repo.entregar({...comum, revisaoEsperada: 2}));
+      const e = await como(contas.A, repo => repo.entregar({...comum, revisaoEsperada: 2, entregueA: 'Quem retirou', pagamentoAcertadoForaDoSistema: true}));
       assert.equal(e.semSegregacao, true, 'não registrou a ausência de segregação');
 
       const linha = await banco.admin(
@@ -324,6 +324,35 @@ test('PG-04j listagem completa sob garage_app: a junção OS + visita + cliente 
       const linhas = cru.results ?? [];
       assert.equal(linhas.length, 1, 'o RLS deixou a junção trazer linha de outra conta');
       assert.ok(!JSON.stringify(linhas).includes('conta-B') && !JSON.stringify(linhas).includes(contas.B.clienteId));
+    } finally {
+      await banco.fechar();
+    }
+  });
+
+test('PG-04k entrega sob garage_app: o RLS barra marcar como entregue a OS de outra conta',
+  {skip: pulo}, async () => {
+    // ADR-018 põe a entrega na tela. A camada que não pode falhar é a do
+    // banco: um UPDATE cru de status, no escopo de A, mirando a OS de B.
+    const {banco, contas, como} = await montar();
+    try {
+      await como(contas.A, repo => repo.abrirVisitaComOS(entrada(contas.A)));
+      const b = await como(contas.B, repo => repo.abrirVisitaComOS(entrada(contas.B)));
+
+      await assert.rejects(
+        () => como(contas.A, repo => repo.cancelar({
+          contaId: contas.A.contaId, atorId: contas.A.usuarioId, ordemId: b.ordemId, motivo: 'x',
+          revisaoEsperada: 1, instanteServidor: AGORA, requestId: 'req-pg-k1',
+        })),
+        e => e.status === 404,
+      );
+
+      const cru = await banco.comEscopo(
+        {usuarioId: contas.A.usuarioId, contaId: contas.A.contaId}, db => db
+          .prepare("UPDATE ordem_servico SET status = 'cancelled', motivo_cancelamento = 'invasor' WHERE id = ?")
+          .bind(b.ordemId).run());
+      assert.equal(cru.meta.changes, 0, 'RLS deixou A cancelar a OS de B');
+      const linha = (await banco.admin('SELECT status FROM ordem_servico WHERE id = $1', [b.ordemId])).rows[0];
+      assert.equal(linha.status, 'open');
     } finally {
       await banco.fechar();
     }

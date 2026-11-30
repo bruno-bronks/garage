@@ -221,6 +221,17 @@ test('F01-T01 GET de OS de outra conta é 404, igual a inexistente', async () =>
   }
 });
 
+// ADR-018: corpo no formato do contrato 07 (type, commandId, payload). Antes
+// era `{command}`, que o contrato nunca declarou.
+const PAGAMENTO_DECLARADO = {
+  releasedTo: 'Quem retirou', paymentSettledOutsideSystem: true,
+  checklist: {qualityReviewed: true, itemsReturned: true, instructionsGiven: true},
+};
+const comando = type => ({
+  commandId: crypto.randomUUID(), type,
+  ...(type === 'DeliverOrder' ? {payload: PAGAMENTO_DECLARADO} : {}),
+});
+
 test('D-02 comando sem If-Match é 428; com If-Match divergente é 412', async () => {
   const {roteador, contas, banco} = await montar();
   try {
@@ -231,19 +242,19 @@ test('D-02 comando sem If-Match é 428; com If-Match divergente é 412', async (
 
     const sem = await pedir(roteador, `/v1/work-orders/${os.id}/commands`, {
       metodo: 'POST', tenant: contas.A.contaId, chave: 'chave-cmd-sem-ifm1',
-      corpo: {command: 'ConfirmRepair'},
+      corpo: comando('ConfirmRepair'),
     });
     assert.equal(sem.status, 428);
 
     const divergente = await pedir(roteador, `/v1/work-orders/${os.id}/commands`, {
       metodo: 'POST', tenant: contas.A.contaId, chave: 'chave-cmd-divergen1',
-      ifMatch: '"99"', corpo: {command: 'ConfirmRepair'},
+      ifMatch: '"99"', corpo: comando('ConfirmRepair'),
     });
     assert.equal(divergente.status, 412);
 
     const ok = await pedir(roteador, `/v1/work-orders/${os.id}/commands`, {
       metodo: 'POST', tenant: contas.A.contaId, chave: 'chave-cmd-ok000001',
-      ifMatch: os.etag, corpo: {command: 'ConfirmRepair'},
+      ifMatch: os.etag, corpo: comando('ConfirmRepair'),
     });
     assert.equal(ok.status, 200);
     const j = await ok.json();
@@ -262,7 +273,7 @@ test('R-05 comando desconhecido é 400 e não altera nada', async () => {
     })).json();
     const r = await pedir(roteador, `/v1/work-orders/${os.id}/commands`, {
       metodo: 'POST', tenant: contas.A.contaId, chave: 'chave-cmd-ruim0002',
-      ifMatch: os.etag, corpo: {command: 'DropDatabase'},
+      ifMatch: os.etag, corpo: comando('DropDatabase'),
     });
     assert.equal(r.status, 400);
     assert.equal((await banco.uma('SELECT revisao FROM ordem_servico WHERE id = ?', os.id)).revisao, 1);
@@ -460,7 +471,7 @@ test('R-15 entregue tudo, a visita encerra e a placa volta a aceitar visita nova
 
     const comandar = (command, etag) => pedir(roteador, `/v1/work-orders/${os1.id}/commands`, {
       metodo: 'POST', tenant: contas.A.contaId, ifMatch: etag,
-      chave: `${command}-`.padEnd(20, '9'), corpo: {command},
+      chave: `${command}-`.padEnd(20, '9'), corpo: comando(command),
     });
     const confirmada = await comandar('ConfirmRepair', os1.etag);
     assert.equal(confirmada.status, 200, await confirmada.clone().text());

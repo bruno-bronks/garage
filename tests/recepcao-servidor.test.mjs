@@ -44,3 +44,18 @@ test('RS-04 os textos fixos dizem onde o dado é gravado', () => {
   assert.ok(!/navegador/i.test(textosDoModo(true).rodape + textosDoModo(true).aviso));
   assert.match(textosDoModo(false).rodape, /navegador/i);
 });
+
+test('RS-05 as ações oferecidas dependem do estado da OS e do papel; o servidor decide de novo', async () => {
+  const {acoesDaOS} = await import('../public/recepcao-servidor.mjs');
+  const aberta = {origem: 'core', status: 'open', repairConfirmedAt: null};
+  const confirmada = {...aberta, repairConfirmedAt: '2026-11-30T10:00:00.000Z'};
+  assert.deepEqual(acoesDaOS(aberta, 'gestor'), ['confirmar', 'cancelar']);
+  assert.deepEqual(acoesDaOS(aberta, 'revisor'), ['confirmar']);
+  assert.deepEqual(acoesDaOS(confirmada, 'gestor'), ['entregar', 'cancelar']);
+  assert.deepEqual(acoesDaOS(confirmada, 'revisor'), []);
+  for (const status of ['delivered', 'cancelled']) {
+    assert.deepEqual(acoesDaOS({...confirmada, status}, 'gestor'), [], status);
+  }
+  assert.deepEqual(acoesDaOS({...aberta, origem: undefined}, 'gestor'), [], 'OS local não usa comandos do servidor');
+  assert.deepEqual(acoesDaOS(aberta, null), [], 'sem papel conhecido, nada é oferecido');
+});
