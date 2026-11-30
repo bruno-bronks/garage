@@ -19,6 +19,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {criarBancoPg, semearDuasContasPg, pgDisponivel} from './apoio/pg-teste.mjs';
 import {criarRepositorio} from '../lib/core/repositorio.mjs';
+import {criarAplicacao} from '../lib/servidor/aplicacao.mjs';
 
 const AGORA = '2026-11-11T12:00:00.000Z';
 const temPg = await pgDisponivel();
@@ -254,6 +255,45 @@ test('PG-04h updateClient sob garage_app: o RLS barra o UPDATE alheio mesmo sem 
         instante: AGORA, requestId: 'req-pg-h2',
       }));
       assert.equal(ok.revisao, 2);
+    } finally {
+      await banco.fechar();
+    }
+  });
+
+test('PG-04i login de A com sessão válida de B no navegador: conclui e reusa o usuário A',
+  {skip: pulo}, async () => {
+    // Reprodução do defeito de 30/11/2026 com o banco de verdade: papel
+    // `garage_app`, FORCE RLS, e a aplicação montando o escopo como em
+    // produção. O fake de autenticação faz o mesmo que `concluir()` do OIDC:
+    // procura o usuário pelo e-mail e abre sessão.
+    //
+    // Antes da correção: a aplicação definia user-B como ator, a política de
+    // `usuario` escondia a linha de A, e o INSERT do "usuário novo" violava a
+    // unicidade do e-mail.
+    const {banco} = await montar();
+    try {
+      const app = criarAplicacao({
+        comRequisicao: fn => banco.comEscopo({}, (db, ctx) => fn(ctx)),
+        ambiente: {},
+        resolverIdentidade: async () => ({usuarioId: 'user-B'}),
+        rotasDeAutenticacao: async (requisicao, repo) => {
+          if (new URL(requisicao.url).pathname !== '/v1/auth/callback/google') return null;
+          const usuarioId = await repo.registrarUsuarioDoProvedor({
+            email: 'a@exemplo.test', nome: 'A', instante: AGORA,
+          });
+          await repo.criarSessao({usuarioId, instante: AGORA, duracaoSegundos: 60});
+          return new Response(JSON.stringify({usuarioId}), {status: 200});
+        },
+        agora: () => AGORA,
+      });
+
+      const r = await app(new Request('https://g.test/v1/auth/callback/google?state=s&code=c'));
+      assert.equal(r.status, 200, await r.clone().text());
+      assert.equal((await r.json()).usuarioId, 'user-A', 'não reconheceu o usuário A já existente');
+
+      const n = (await banco.admin(
+        "SELECT count(*)::int AS n FROM usuario WHERE email = 'a@exemplo.test'")).rows[0].n;
+      assert.equal(n, 1, 'criou um segundo usuário para o mesmo e-mail');
     } finally {
       await banco.fechar();
     }

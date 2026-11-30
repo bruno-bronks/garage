@@ -193,3 +193,75 @@ test('AP-07 os handlers de /api recebem o ambiente, não um objeto vazio', async
     await banco.fechar();
   }
 });
+
+// --- Rotas que TROCAM de identidade não podem agir em nome da antiga --------
+//
+// Defeito achado em produção em 30/11/2026: com sessão válida da conta B no
+// navegador, entrar como A falhava com SESSION_UNAVAILABLE. A aplicação punha
+// B como ator do RLS antes do callback; a política de `usuario` então
+// escondia a linha de A, o login concluía "usuário novo", e o INSERT batia na
+// unicidade do e-mail. Login, callback e logout mudam QUEM é o ator — rodar
+// sob o ator anterior é usar a identidade que está sendo substituída.
+
+function appComEventos(banco, {identidade = 'user-B'} = {}) {
+  const eventos = [];
+  const app = criarAplicacao({
+    comRequisicao: async fn => fn({
+      db: banco.db,
+      definirAtor: async id => { eventos.push(`ator:${id}`); },
+      definirConta: async id => { eventos.push(`conta:${id}`); },
+    }),
+    ambiente: {},
+    resolverIdentidade: async () => { eventos.push('resolveu'); return {usuarioId: identidade}; },
+    rotasDeAutenticacao: async requisicao => {
+      const c = new URL(requisicao.url).pathname;
+      if (c.startsWith('/v1/auth/login/') || c.startsWith('/v1/auth/callback/') || c === '/v1/auth/logout') {
+        eventos.push(`auth:${c}`);
+        return new Response(null, {status: 302, headers: {Location: '/'}});
+      }
+      return null;
+    },
+    agora: () => AGORA,
+  });
+  return {app, eventos};
+}
+
+test('AP-08 login, callback e logout NÃO herdam o ator da sessão anterior', async () => {
+  const banco = await criarBanco();
+  try {
+    await semearContas(banco, AGORA);
+    for (const [metodo, caminho] of [
+      ['GET', '/v1/auth/login/google'],
+      ['GET', '/v1/auth/callback/google?state=x&code=y'],
+      ['POST', '/v1/auth/logout'],
+    ]) {
+      const {app, eventos} = appComEventos(banco);
+      const r = await app(new Request(`https://g.test${caminho}`, {method: metodo}));
+      assert.equal(r.status, 302, caminho);
+      assert.ok(eventos.some(e => e.startsWith('auth:')), `${caminho} não chegou às rotas de autenticação`);
+      assert.ok(!eventos.some(e => e.startsWith('ator:')),
+        `${caminho} rodou sob o ator da sessão antiga: ${eventos.join(', ')}`);
+      assert.ok(!eventos.includes('resolveu'),
+        `${caminho} nem deveria ler a sessão antiga como identidade`);
+    }
+  } finally {
+    await banco.fechar();
+  }
+});
+
+test('AP-09 as demais rotas /v1 seguem definindo o ator — inclusive /v1/auth/sessao', async () => {
+  // A correção do AP-08 não pode virar "auth/* sem ator": /v1/auth/sessao é
+  // o que protege o acervo 3D e responde "quem é", e precisa da identidade.
+  const banco = await criarBanco();
+  try {
+    await semearContas(banco, AGORA);
+    for (const caminho of ['/v1/auth/sessao', '/v1/me/tenants']) {
+      const {app, eventos} = appComEventos(banco, {identidade: 'user-A'});
+      const r = await app(new Request(`https://g.test${caminho}`));
+      assert.ok(r.status === 200 || r.status === 204, `${caminho}: ${r.status}`);
+      assert.equal(eventos.find(e => e.startsWith('ator:')), 'ator:user-A', caminho);
+    }
+  } finally {
+    await banco.fechar();
+  }
+});

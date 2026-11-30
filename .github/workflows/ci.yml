@@ -90,8 +90,9 @@ jobs:
           # exatamente o que aconteceu aqui ate 11/11/2026.
           # 27/11/2026: +18 (updateClient: 13 de rota/repositorio, 5 do
           # adaptador). PG-04h so roda no job postgres.
-          if [ "$passou" -lt 322 ]; then
-            echo "FALHA: contagem caiu para $passou; esperado ao menos 322."
+          # 30/11/2026: +2 (AP-08, AP-09 — login sob ator herdado).
+          if [ "$passou" -lt 324 ]; then
+            echo "FALHA: contagem caiu para $passou; esperado ao menos 324."
             echo "Teste removido e achado, nao ruido. Ver 37, secao 6."
             exit 1
           fi
@@ -153,8 +154,9 @@ jobs:
           # sem ter exercitado PostgreSQL nenhuma vez. Os 5 testes de GLB pulam
           # aqui tambem (acervo em .gitignore), entao o alvo e 309, nao 314.
           # 27/11/2026: +19 (os 18 do job acima e PG-04h).
-          if [ "$passou" -lt 344 ]; then
-            echo "FALHA: só $passou passaram contra PostgreSQL; esperado >= 344."
+          # 30/11/2026: +3 (AP-08, AP-09 e PG-04i).
+          if [ "$passou" -lt 347 ]; then
+            echo "FALHA: só $passou passaram contra PostgreSQL; esperado >= 347."
             echo "Suspeite de testes pulando em massa, não de regressão real."
             exit 1
           fi

@@ -355,7 +355,7 @@ Procedimento para a migration `drizzle/pg/0003_cliente_revisao_e_retrato.sql`.
 ```bash
 # 1. Backup ANTES. Sem destino fora da VPS (OB-26), ele protege do erro de
 #    migration, não da perda da máquina.
-sudo /opt/garage/deploy/backup/garage-backup.sh
+sudo /usr/local/bin/garage-backup.sh   # instalado no Passo 6
 
 # 2. Código novo.
 cd /opt/garage && sudo -u garage git pull --ff-only
