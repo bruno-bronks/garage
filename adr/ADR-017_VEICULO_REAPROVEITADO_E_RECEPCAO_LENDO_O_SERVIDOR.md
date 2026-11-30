@@ -23,3 +23,9 @@ Ver os fatos 1 a 7 do documento `41`. Em resumo: o veículo era criado de novo a
 - A migration preenche `km_entrada` com `veiculo.km`. Isso só é verdade porque nunca houve reaproveitamento, e a migration **falha** se algum veículo tiver mais de uma visita.
 - Na recepção em modo servidor aparecem só os registros do servidor. Os de demonstração do navegador ficam nas outras telas.
 - A paginação muda a ordem de `listClients` (era por nome) e de `listVehicles` (era por placa). A tela ordena por conta própria.
+
+## P3 — 30/11/2026
+
+Deploy de `37f1933` na VPS, com a migration `0004` e o ensaio da tela (lista recarregada do servidor, visita encerrada pelas rotas, veículo reaproveitado com km nova). **Resultado relatado pelo responsável: "tudo ok". As saídas não foram anexadas**, então a contagem de veículos sem aumento e as duas `km_entrada` não estão registradas aqui como evidência.
+
+Não ensaiado: o rollback desta versão e a carga falhando em produção.
