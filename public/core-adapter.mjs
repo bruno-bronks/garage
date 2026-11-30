@@ -73,6 +73,32 @@ export function criarAdaptadorCore({
   let ativo = false;
   let tenantId = null;
 
+  // ADR-017, Q1 = A: o que veio do servidor mora AQUI, e não em
+  // db.vehicles/db.workOrders. Nove telas legadas escrevem nessas coleções; o
+  // que escrevessem num registro do servidor não iria a lugar nenhum.
+  const projecao = {clients: [], vehicles: [], workOrders: []};
+  let estadoDaCarga = 'nao-tentada';
+
+  const upsert = (lista, item) => {
+    const i = lista.findIndex(x => x.id === item.id);
+    if (i >= 0) lista[i] = {...lista[i], ...item};
+    else lista.push(item);
+  };
+
+  /** Percorre todas as páginas de uma listagem. Teto alto, mas finito. */
+  async function todas(caminho) {
+    const itens = [];
+    let cursor = null;
+    for (let pagina = 0; pagina < 100; pagina++) {
+      const url = cursor ? `${caminho}?cursor=${encodeURIComponent(cursor)}` : caminho;
+      const dados = await pedir(url, {metodo: 'GET'});
+      itens.push(...(dados?.items ?? []));
+      if (!dados?.nextCursor) return itens;
+      cursor = dados.nextCursor;
+    }
+    throw new ErroDoCore(`A listagem ${caminho} não terminou em 100 páginas.`, {codigo: 'LOAD_FAILED'});
+  }
+
   async function pedir(caminho, {metodo = 'GET', corpo, rotulo, gravado = null, ifMatch = null} = {}) {
     const cabecalhos = {};
     if (tenantId) cabecalhos['X-Tenant-Id'] = tenantId;
@@ -161,6 +187,32 @@ export function criarAdaptadorCore({
     });
   }
 
+  /** O que acabou de ser gravado passa a existir na projeção (ADR-017). */
+  function registrarNaProjecao({client, vehicle, order}) {
+    upsert(projecao.clients, {...client, origem: 'core'});
+    upsert(projecao.vehicles, {...vehicle, origem: 'core', client: client.name});
+    upsert(projecao.workOrders, {
+      ...order, origem: 'core',
+      // Retrato de quem trouxe, como o servidor grava na visita (ADR-016).
+      clientSnapshot: {name: client.name, phone: client.phone},
+    });
+  }
+
+  /** Vista para a tela redesenhar, com a linha de histórico da entrada. */
+  function vistaComHistorico(source, {vehicle, order}) {
+    const historico = Array.isArray(source.history) ? source.history : [];
+    return {
+      ...source,
+      clients: structuredClone(projecao.clients),
+      vehicles: structuredClone(projecao.vehicles),
+      workOrders: structuredClone(projecao.workOrders),
+      history: [{
+        text: `Recepção concluída no servidor: ${order.number} · ${vehicle.plate}`,
+        date: new Date().toLocaleString('pt-BR', {timeZone: 'America/Sao_Paulo'}),
+      }, ...historico],
+    };
+  }
+
   return {
     get ativo() { return ativo; },
     get tenantId() { return tenantId; },
@@ -199,6 +251,71 @@ export function criarAdaptadorCore({
       return {ativo: true, causa: null, tenantId, papel: primeira.role ?? null};
     },
 
+    get estadoDaCarga() { return estadoDaCarga; },
+
+    /**
+     * Carrega do servidor o que a recepção mostra: clientes, veículos e OS.
+     *
+     * Falhar aqui é ERRO, não lista vazia (D6 do doc 41). Uma lista vazia por
+     * falha levaria o atendente a cadastrar de novo quem já existe; e, depois
+     * disso, `gravarEntrada` recusa até a carga dar certo.
+     */
+    async carregar() {
+      if (!ativo) throw new ErroDoCore('O Core não está ativo nesta sessão.');
+      try {
+        const clientes = await todas('/v1/clients');
+        const veiculos = await todas('/v1/vehicles');
+        const ordens = await todas('/v1/work-orders-list');
+        const nomePorCliente = new Map(clientes.map(c => [c.id, c.name]));
+        // A situação do veículo na tela sai da OS mais recente dele.
+        const ultimaOS = new Map();
+        for (const o of ordens) {
+          const atual = ultimaOS.get(o.vehicleId);
+          if (!atual || String(o.serverReceivedAt) > String(atual.serverReceivedAt)) ultimaOS.set(o.vehicleId, o);
+        }
+        projecao.clients = clientes.map(c => ({
+          id: c.id, name: c.name, phone: c.phone, email: c.email ?? null, etag: c.etag ?? null, origem: 'core',
+        }));
+        projecao.vehicles = veiculos.map(v => ({
+          id: v.id, clientId: v.clientId, plate: v.plate, brand: v.brand, model: v.model,
+          color: v.color, year: v.year, km: v.km, modelRefId: v.modelRefId ?? null,
+          client: nomePorCliente.get(v.clientId) ?? null,
+          status: SITUACAO_DA_OS[ultimaOS.get(v.id)?.status] ?? null,
+          origem: 'core',
+        }));
+        projecao.workOrders = ordens.map(o => ({
+          id: o.id, number: o.number, type: o.type, visitId: o.visitId, status: o.status,
+          revision: o.revision, etag: o.etag, clientId: o.clientId, vehicleId: o.vehicleId,
+          enteredAt: o.reportedReceivedAt, complaint: o.complaint, receivedBy: o.receivedBy ?? null,
+          keys: o.keysReceived, fuel: o.fuel ?? null, belongings: o.belongings ?? null,
+          notes: o.notes ?? null, km: o.odometerKm ?? null, clientSnapshot: o.clientSnapshot ?? null,
+          origem: 'core',
+        }));
+        estadoDaCarga = 'ok';
+        return {clientes: clientes.length, veiculos: veiculos.length, ordens: ordens.length};
+      } catch (erro) {
+        estadoDaCarga = 'falhou';
+        throw new ErroDoCore(
+          'Não foi possível carregar os cadastros do servidor. Para não duplicar clientes e '
+          + 'veículos, novas entradas estão bloqueadas até recarregar a página com sucesso.',
+          {codigo: 'LOAD_FAILED', status: erro?.status ?? null},
+        );
+      }
+    },
+
+    /**
+     * O estado que a RECEPÇÃO enxerga: o da aplicação, com as três coleções
+     * trocadas pela projeção do servidor. Cópia: nada aqui muta `db`.
+     */
+    vistaDaRecepcao(db) {
+      return {
+        ...db,
+        clients: structuredClone(projecao.clients),
+        vehicles: structuredClone(projecao.vehicles),
+        workOrders: structuredClone(projecao.workOrders),
+      };
+    },
+
     /** Atalho para teste: define a autoridade sem passar pela detecção. */
     forcarAtivo({tenantId: t}) {
       tenantId = t;
@@ -215,6 +332,13 @@ export function criarAdaptadorCore({
       if (!ativo) {
         throw new ErroDoCore('O Core não está ativo nesta sessão; a gravação não foi tentada.');
       }
+      if (estadoDaCarga === 'falhou') {
+        throw new ErroDoCore(
+          'Os cadastros do servidor não carregaram. A entrada NÃO foi gravada, para não '
+          + 'duplicar cliente ou veículo. Recarregue a página.',
+          {codigo: 'LOAD_FAILED'},
+        );
+      }
       if (options.editingId) {
         // O Core não tem rota de edição nesta fatia. Aceitar gravaria a
         // alteração só no navegador, e os dois registros passariam a divergir
@@ -228,7 +352,12 @@ export function criarAdaptadorCore({
 
       const cliente = await resolverCliente({input, source});
 
-      const veiculo = await pedir('/v1/vehicles', {
+      // Veículo reaproveitado SÓ por escolha explícita (ADR-017, FR-002): placa
+      // igual sem escolha cria outro, porque placa não é identificador.
+      const escolhido = input.vehicleId && Array.isArray(source?.vehicles)
+        ? source.vehicles.find(v => v?.id === input.vehicleId && v?.origem === 'core')
+        : null;
+      const veiculo = escolhido ? {id: escolhido.id, plate: escolhido.plate} : await pedir('/v1/vehicles', {
         metodo: 'POST', rotulo: 'veiculo',
         gravado: {clientId: cliente.id},
         corpo: {
@@ -258,6 +387,8 @@ export function criarAdaptadorCore({
           receivedBy: texto(input.receivedBy),
           fuel: texto(input.fuel),
           notes: texto(input.notes),
+          // A km é da VISITA (ADR-017): vai na OS, e não reescreve o veículo.
+          odometerKm: inteiro(input.km),
           // AUD-04: só o DECLARADO sai daqui. O instante autenticado é
           // carimbado pelo servidor, e é dele que sai o ano do número da OS —
           // mandar `serverReceivedAt` do navegador seria deixar o cliente
@@ -277,13 +408,15 @@ export function criarAdaptadorCore({
           phone: cliente.phone ?? texto(input.phone), email: cliente.email ?? null,
           etag: cliente.etag ?? null,
         },
-        vehicle: {
-          id: veiculo.id, clientId: cliente.id, plate: veiculo.plate,
-          brand: input.brand, model: input.model, color: input.color,
-          year: inteiro(input.year), km: inteiro(input.km),
-          modelRefId: texto(input.modelRefId), status: 'Em inspeção',
-          workOrderId: os.id,
-        },
+        vehicle: escolhido
+          ? {...escolhido, status: 'Em inspeção', workOrderId: os.id}
+          : {
+            id: veiculo.id, clientId: cliente.id, plate: veiculo.plate,
+            brand: input.brand, model: input.model, color: input.color,
+            year: inteiro(input.year), km: inteiro(input.km),
+            modelRefId: texto(input.modelRefId), status: 'Em inspeção',
+            workOrderId: os.id,
+          },
         order: {
           id: os.id, number: os.number, type: os.type, visitId: os.visitId,
           status: os.status, revision: os.revision, etag: os.etag,
@@ -292,6 +425,7 @@ export function criarAdaptadorCore({
           complaint: texto(input.complaint), receivedBy: texto(input.receivedBy),
           keys: inteiro(input.keys) ?? 0, fuel: texto(input.fuel),
           belongings: texto(input.belongings), notes: texto(input.notes),
+          km: inteiro(input.km),
         },
       };
 
@@ -299,41 +433,25 @@ export function criarAdaptadorCore({
       // o servidor gravou. Cópia, nunca mutação do objeto recebido: mutar o
       // estado vivo deixaria a tela mostrando algo que a gravação pode não ter
       // concluído.
-      resultado.db = source ? projetar(source, resultado) : null;
+      registrarNaProjecao(resultado);
+      resultado.db = source ? vistaComHistorico(source, resultado) : null;
       return resultado;
     },
   };
 }
 
-/** Monta o próximo estado da tela a partir do que o Core devolveu. */
-function projetar(source, {client, vehicle, order}) {
-  const db = structuredClone(source);
-  db.clients = Array.isArray(db.clients) ? db.clients : [];
-  db.vehicles = Array.isArray(db.vehicles) ? db.vehicles : [];
-  db.workOrders = Array.isArray(db.workOrders) ? db.workOrders : [];
-  db.history = Array.isArray(db.history) ? db.history : [];
+/** Situação do veículo na tela, a partir do status da OS mais recente. */
+const SITUACAO_DA_OS = {open: 'Em inspeção', delivered: 'Entregue', cancelled: 'Cancelada'};
 
-  // `origem: 'core'` NÃO é enfeite: é o que `semRegistrosDoCore` usa para
-  // impedir que estes registros desçam para o localStorage (A-13).
-  // Cliente reaproveitado ou editado SUBSTITUI o que a tela tinha; empurrar
-  // de novo mostraria o mesmo cadastro duas vezes na lista.
-  const existente = db.clients.findIndex(c => c?.id === client.id);
-  if (existente >= 0) {
-    db.clients[existente] = {...db.clients[existente], ...client, origem: 'core'};
-  } else {
-    db.clients.push({...client, origem: 'core', createdAt: new Date().toISOString()});
-  }
-  db.vehicles.push({...vehicle, origem: 'core', client: client.name});
-  db.workOrders.push({
-    ...order,
-    origem: 'core',
-    clientSnapshot: {name: client.name, phone: client.phone, email: client.email},
-  });
-  db.history.unshift({
-    text: `Recepção concluída no servidor: ${order.number} · ${vehicle.plate}`,
-    date: new Date().toLocaleString('pt-BR', {timeZone: 'America/Sao_Paulo'}),
-  });
-  return db;
+/**
+ * O que a recepção em modo servidor devolve à aplicação: SÓ o histórico.
+ *
+ * ADR-017, Q1 = A. Clientes, veículos e OS do servidor ficam na projeção do
+ * adaptador; deixá-los entrar em `db` os exporia às telas legadas, cujas
+ * alterações neles se perderiam ao recarregar.
+ */
+export function aplicarHistoricoDaRecepcao(db, proximo) {
+  return {...db, history: Array.isArray(proximo?.history) ? proximo.history : db.history};
 }
 
 /** Coleções cujos registros podem ter vindo do servidor. */

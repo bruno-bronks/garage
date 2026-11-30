@@ -548,3 +548,139 @@ test('A-25 servidor fora ou Core desligado: selo local, sem prometer que entrar 
   assert.equal(rotuloDeOrigem(true).alerta, false);
   assert.equal(rotuloDeOrigem({ativo: true, causa: null}).texto, rotuloDeOrigem(true).texto);
 });
+
+// --- ADR-017: a recepção lê o servidor, numa projeção só dela ----------------
+//
+// Q1 = A: o que vem do servidor NÃO entra em db.vehicles/db.workOrders. Nove
+// telas legadas escrevem nessas coleções, e o que escrevessem num registro do
+// servidor sumiria ao recarregar, sem ir a lugar nenhum.
+
+function servidorCom({clientes = [], veiculos = [], ordens = [], paginar = false} = {}) {
+  // Com `paginar`, cada listagem entrega um item por página, para provar que o
+  // adaptador segue o nextCursor até o fim.
+  const pagina = (itens, url) => {
+    if (!paginar) return {status: 200, corpo: {items: itens, nextCursor: null}};
+    const i = Number(new URL(url, 'https://x.test').searchParams.get('cursor') ?? 0);
+    return {status: 200, corpo: {items: itens.slice(i, i + 1), nextCursor: i + 1 < itens.length ? String(i + 1) : null}};
+  };
+  const chamadas = [];
+  const f = async (url, init = {}) => {
+    const caminho = new URL(url, 'https://local.test').pathname;
+    const metodo = (init.method ?? 'GET').toUpperCase();
+    chamadas.push({caminho, metodo, url: String(url), corpo: init.body ? JSON.parse(init.body) : null});
+    let r;
+    if (caminho === '/v1/me/tenants') r = ROTAS_FELIZES['GET /v1/me/tenants'];
+    else if (metodo === 'GET' && caminho === '/v1/clients') r = pagina(clientes, url);
+    else if (metodo === 'GET' && caminho === '/v1/vehicles') r = pagina(veiculos, url);
+    else if (metodo === 'GET' && caminho === '/v1/work-orders-list') r = pagina(ordens, url);
+    else r = ROTAS_FELIZES[`${metodo} ${caminho}`] ?? {status: 404, corpo: {}};
+    return new Response(JSON.stringify(r.corpo ?? {}), {status: r.status ?? 200});
+  };
+  f.chamadas = chamadas;
+  return f;
+}
+
+const CLI_S = {id: 'cli-s1', name: 'Marina Prado', phone: '21998877665', email: null, etag: '"2"'};
+const VEI_S = {
+  id: 'vei-s1', clientId: 'cli-s1', plate: 'XYZ9K88', brand: 'Fiat', model: 'Argo',
+  color: 'Grafite', year: 2022, km: 41230, modelRefId: null,
+};
+const OS_S = {
+  id: 'os-s1', revision: 1, number: 'OFI202600009', type: 'OFI', visitId: 'vis-s1',
+  clientId: 'cli-s1', vehicleId: 'vei-s1', status: 'open', complaint: 'Freio',
+  keysReceived: 2, reportedReceivedAt: '2026-11-30T10:00:00.000Z',
+  serverReceivedAt: '2026-11-30T10:00:01.000Z', etag: '"1"', odometerKm: 43000,
+  clientSnapshot: {name: 'Marina Prado', phone: '21998877665'},
+};
+
+test('A-26 carregar() segue o cursor até o fim e monta a projeção no formato da tela', async () => {
+  const f = servidorCom({clientes: [CLI_S, {...CLI_S, id: 'cli-s2'}], veiculos: [VEI_S], ordens: [OS_S], paginar: true});
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  const r = await a.carregar();
+  assert.deepEqual(r, {clientes: 2, veiculos: 1, ordens: 1});
+  assert.ok(f.chamadas.some(c => c.url.includes('/v1/clients?cursor=1')), 'não seguiu o nextCursor');
+  assert.equal(a.estadoDaCarga, 'ok');
+
+  const local = {clients: [{id: 'CLI-local'}], vehicles: [{id: 'V-local'}], workOrders: [], history: [{text: 'h'}]};
+  const copia = structuredClone(local);
+  const v = a.vistaDaRecepcao(local);
+  assert.deepEqual(local, copia, 'a vista mutou o estado da aplicação');
+  assert.deepEqual(v.clients.map(c => c.id), ['cli-s1', 'cli-s2'], 'cliente local apareceu na recepção do servidor');
+  assert.deepEqual(v.history, local.history);
+
+  const os = v.workOrders[0];
+  assert.equal(os.origem, 'core');
+  assert.equal(os.number, 'OFI202600009');
+  assert.equal(os.enteredAt, '2026-11-30T10:00:00.000Z');
+  assert.equal(os.keys, 2);
+  assert.equal(os.km, 43000);
+  assert.deepEqual(os.clientSnapshot, {name: 'Marina Prado', phone: '21998877665'});
+  const vei = v.vehicles[0];
+  assert.equal(vei.client, 'Marina Prado');
+  assert.equal(vei.status, 'Em inspeção');
+  assert.equal(vei.origem, 'core');
+});
+
+test('A-27 carga que falha deixa erro visível e RECUSA gravar, sem chamar o servidor', async () => {
+  const f = fetchFalso({
+    'GET /v1/me/tenants': ROTAS_FELIZES['GET /v1/me/tenants'],
+    'GET /v1/clients': {status: 503, corpo: {code: 'UNAVAILABLE'}},
+  });
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  await assert.rejects(() => a.carregar(), e => e.codigo === 'LOAD_FAILED');
+  assert.equal(a.estadoDaCarga, 'falhou');
+
+  const antes = f.chamadas.length;
+  await assert.rejects(() => a.gravarEntrada({input: ENTRADA}), e => e.codigo === 'LOAD_FAILED');
+  assert.equal(f.chamadas.length, antes, 'gravou sem a lista do servidor: duplicaria cadastros');
+});
+
+test('A-28 veículo do servidor escolhido: nada de POST /v1/vehicles, e a km vai para a OS', async () => {
+  const f = servidorCom({clientes: [CLI_S], veiculos: [VEI_S]});
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  await a.carregar();
+  const vista = a.vistaDaRecepcao({history: []});
+  await a.gravarEntrada({
+    source: vista,
+    input: {...ENTRADA, clientId: 'cli-s1', phone: '21998877665', email: '', vehicleId: 'vei-s1', km: '45100'},
+  });
+  assert.ok(!f.chamadas.some(c => c.metodo === 'POST' && c.caminho === '/v1/vehicles'),
+    'criou outro veículo para o carro escolhido');
+  const os = f.chamadas.find(c => c.metodo === 'POST' && c.caminho === '/v1/work-orders');
+  assert.equal(os.corpo.vehicleId, 'vei-s1');
+  assert.equal(os.corpo.odometerKm, 45100);
+});
+
+test('A-29 placa igual digitada SEM escolher o veículo: cria outro, não mescla sozinho', async () => {
+  // FR-002 e SPEC-001: placa não é identificador universal, e nada se funde
+  // por aproximação. Quem decide é o atendente, pelo seletor.
+  const f = servidorCom({clientes: [CLI_S], veiculos: [VEI_S]});
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  await a.carregar();
+  await a.gravarEntrada({source: a.vistaDaRecepcao({history: []}), input: {...ENTRADA, plate: 'XYZ9K88'}});
+  assert.ok(f.chamadas.some(c => c.metodo === 'POST' && c.caminho === '/v1/vehicles'));
+});
+
+test('A-30 a entrada gravada entra na projeção; o estado da aplicação só ganha histórico', async () => {
+  const {aplicarHistoricoDaRecepcao} = await import('../public/core-adapter.mjs');
+  const f = servidorCom({});
+  const a = criarAdaptadorCore({fetch: f});
+  await a.detectar();
+  await a.carregar();
+  const appDb = {clients: [{id: 'CLI-local'}], vehicles: [{id: 'V-local'}], workOrders: [], history: []};
+  const r = await a.gravarEntrada({source: a.vistaDaRecepcao(appDb), input: ENTRADA});
+
+  const depois = a.vistaDaRecepcao(appDb);
+  assert.equal(depois.workOrders.length, 1, 'a OS gravada não ficou na projeção');
+  assert.equal(depois.workOrders[0].id, 'os-core-1');
+
+  const proximo = aplicarHistoricoDaRecepcao(appDb, r.db);
+  assert.deepEqual(proximo.vehicles, [{id: 'V-local'}], 'registro do servidor entrou em db.vehicles');
+  assert.deepEqual(proximo.workOrders, [], 'registro do servidor entrou em db.workOrders');
+  assert.deepEqual(proximo.clients, [{id: 'CLI-local'}]);
+  assert.match(proximo.history[0].text, /OFI202600007/);
+});

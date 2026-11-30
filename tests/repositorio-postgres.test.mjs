@@ -298,3 +298,33 @@ test('PG-04i login de A com sessão válida de B no navegador: conclui e reusa o
       await banco.fechar();
     }
   });
+
+test('PG-04j listagem completa sob garage_app: a junção OS + visita + cliente + veículo não atravessa conta',
+  {skip: pulo}, async () => {
+    // A junção nova (ADR-017) é o lugar onde um JOIN sem `conta_id` poderia
+    // trazer o cliente de B pendurado numa OS de A. Duas camadas: o
+    // repositório, e SQL cru sem filtro de conta nenhum — só o RLS.
+    const {banco, contas, como} = await montar();
+    try {
+      await como(contas.A, repo => repo.abrirVisitaComOS(entrada(contas.A)));
+      await como(contas.B, repo => repo.abrirVisitaComOS(entrada(contas.B)));
+
+      const lista = await como(contas.A, repo =>
+        repo.listarOS({contaId: contas.A.contaId, atorId: contas.A.usuarioId}));
+      assert.equal(lista.length, 1);
+      assert.equal(lista[0].cliente_id, contas.A.clienteId);
+
+      const cru = await banco.comEscopo(
+        {usuarioId: contas.A.usuarioId, contaId: contas.A.contaId}, db => db.prepare(
+          `SELECT o.id, c.id AS cliente, ve.id AS veiculo
+             FROM ordem_servico o
+             JOIN visita vi ON vi.id = o.visita_id
+             JOIN cliente c ON c.id = vi.cliente_id
+             JOIN veiculo ve ON ve.id = vi.veiculo_id`).all());
+      const linhas = cru.results ?? [];
+      assert.equal(linhas.length, 1, 'o RLS deixou a junção trazer linha de outra conta');
+      assert.ok(!JSON.stringify(linhas).includes('conta-B') && !JSON.stringify(linhas).includes(contas.B.clienteId));
+    } finally {
+      await banco.fechar();
+    }
+  });

@@ -12,6 +12,7 @@
 > - `POST /v1/visits/{visitId}/work-orders` e `POST /v1/visits/{visitId}/close`. As funções `acrescentarOS` e `encerrarVisitaSePronta` existiam no repositório e eram testadas lá, mas **não tinham caminho HTTP** — descoberto tentando criar a segunda OS pelo navegador. Função sem rota é função que o sistema não tem. O contrato passou de 15 para 17 operações.
 > - `CreateWorkOrder` não declarava `plate` nem `type`, e tem `additionalProperties: false`: o contrato recusava exatamente o corpo que a implementação exige. Ambos acrescentados como obrigatórios.
 > - `/v1/clients` e `/v1/vehicles` saíram do catálogo e viraram implementação (`createClient`, `listClients`, `createVehicle`, `listVehicles`). `updateClient` continuava **declarado e não implementado** (implementado em 27/11/2026, ver acima). Sem essas rotas a tela de recepção não teria como falar com o Core: `abrirVisitaComOS` exige cliente e veículo que já existam, e o formulário atual digita os três de uma vez.
+> - **30/11/2026 — ADR-017.** `CreateWorkOrder.odometerKm` (opcional) e `WorkOrderView.odometerKm`/`clientSnapshot`. `listWorkOrders` e `getWorkOrder` passam a devolver o `WorkOrderView` **completo** — antes `listWorkOrders` omitia seis campos obrigatórios (`clientId`, `vehicleId`, `complaint`, `keysReceived`, `reportedReceivedAt`, `serverReceivedAt`) e `getWorkOrder` omitia `clientId`/`vehicleId`, sem que nada acusasse. As três listagens passam a honrar `nextCursor` (200 por página); o cursor carrega a conta e é recusado em outra.
 > - **27/11/2026 — `updateClient` implementado** (ADR-016). `cliente` ganhou `revisao`; `ClientView` volta a **exigir** `etag`, agora com revisão gravada por trás. O `clientSnapshot` prometido na descrição da operação passou a existir de fato: `visita.cliente_nome` e `visita.cliente_telefone`, gravados na entrada e nunca reescritos pela edição. Antes disso a promessa era falsa — não havia retrato, só `cliente_id`. A precondição entra no hash da idempotência: mesma chave com outro `If-Match` é 409. `VehicleView` segue sem `etag`.
 > - `ClientView` e `VehicleView` **deixaram de exigir `etag`**: nenhum dos dois tem coluna de revisão, e emitir um ETag que não guarda nada seria pior que não emitir. O campo continua descrito, para quando `updateClient` existir com `If-Match` de verdade.
 > - `CreateWorkOrder` e `WorkOrderView` ganharam `receivedBy`, `fuel` e `notes`; `VehicleInput`/`VehicleView`, `modelRefId`. São campos que a tela atual **já grava** — sem eles no núcleo, ligar a tela apagaria dado em uso (migration `0004_recepcao.sql`). `receivedBy` é texto livre e **não** é prova de identidade: o ator autenticado da ação fica em `auditoria.ator_id`.
@@ -584,6 +585,7 @@ components:
       in: query
       required: false
       description: Cursor opaco de paginacao; valido apenas dentro da conta que o emitiu.
+        Usado em outra conta, ou adulterado, e 400 (ADR-017).
       schema:
         type: string
         maxLength: 512
@@ -717,6 +719,15 @@ components:
           - string
           - 'null'
           maxLength: 2000
+        odometerKm:
+          description: Km declarada na entrada. Fica na VISITA, nao no veiculo — a
+            km de uma entrada nao e reescrita pelas seguintes (ADR-017). Opcional
+            por compatibilidade.
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+          maximum: 2000000
       required:
       - clientId
       - vehicleId
@@ -796,6 +807,27 @@ components:
           description: Instante autenticado do servidor no momento da gravação. É dele que sai o ano do número.
           type: string
           format: date-time
+        odometerKm:
+          description: Km da entrada, da visita. Nula em visita sem km declarada.
+          type:
+          - integer
+          - 'null'
+        clientSnapshot:
+          description: Quem trouxe o veiculo, como era o cadastro NA ENTRADA
+            (ADR-016). Nao muda quando o cliente e editado.
+          type:
+          - object
+          - 'null'
+          additionalProperties: false
+          properties:
+            name:
+              type:
+              - string
+              - 'null'
+            phone:
+              type:
+              - string
+              - 'null'
         etag: *id011
       required:
       - id

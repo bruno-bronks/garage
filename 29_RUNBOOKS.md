@@ -398,3 +398,35 @@ sudo systemctl restart garage && sleep 2 && systemctl is-active garage && git lo
 ```
 
 Rollback para `706463b` ensaiado em 30/11/2026: `active`, 401 sem sessão, tela detectando o servidor.
+
+## Atualizar a VPS — km na visita e recepção lendo o servidor (`adr/ADR-017`)
+
+Migration `drizzle/pg/0004_km_na_visita.sql`. **Estado: proposto, NÃO executado.** Os comandos rodam **na VPS** (`ssh garage-vps`).
+
+```bash
+sudo /usr/local/bin/garage-backup.sh
+cd /opt/garage && sudo git pull --ff-only && git log --oneline -1
+
+# Superusuário: com FORCE RLS, outro papel veria zero linhas na trava e no
+# preenchimento. A migration falha em voz alta nesse caso, e também se algum
+# veículo tiver mais de uma visita (o preenchimento inventaria passado).
+sudo -u postgres psql -d garage -v ON_ERROR_STOP=1 -f /opt/garage/drizzle/pg/0004_km_na_visita.sql
+
+sudo -u postgres psql -d garage -tAc "SELECT count(*) FROM visita WHERE km_entrada IS NULL"   # espera 0
+sudo systemctl restart garage && sleep 2 && systemctl is-active garage
+```
+
+**P3, ensaio na tela** (Ctrl+F5, selo em DADOS NO SERVIDOR):
+1. Recarregar a página: a lista da recepção mostra as OS do servidor, e "Clientes cadastrados" não é mais 0.
+2. Encerrar a visita anterior do carro, porque a FR-003 não deixa uma placa ter duas visitas ativas. A tela ainda não tem esse botão para registros do servidor; o fechamento é outra fatia. Use as rotas reais, com sessão e auditoria, nunca um UPDATE no banco. No console do navegador (F12), na aba do app, troque o número da OS:
+
+   ```js
+   const os = (await (await fetch('/v1/work-orders-list', {headers: {'X-Tenant-Id': 'conta-bronks'}})).json()).items.find(o => o.number === 'OFI2026000NN');
+   const h = {'X-Tenant-Id': 'conta-bronks', 'Content-Type': 'application/json'};
+   await fetch(`/v1/work-orders/${os.id}/commands`, {method: 'POST', headers: {...h, 'If-Match': os.etag, 'Idempotency-Key': crypto.randomUUID()}, body: JSON.stringify({command: 'CancelOrder', reason: 'ensaio P3 ADR-017'})});
+   (await fetch(`/v1/visits/${os.visitId}/close`, {method: 'POST', headers: h})).json();   // espera closed: true
+   ```
+3. **+ Receber veículo** → escolher o cliente → em "Usar veículo já cadastrado", escolher o carro → os campos travam, menos a km → gravar com outra km.
+4. Conferir que `SELECT placa, km_entrada FROM visita ORDER BY entrada_servidor` mostra a km de cada entrada, e que `SELECT count(*) FROM veiculo` **não** subiu.
+
+**Rollback:** `git checkout 0703d84 && systemctl restart garage`. A coluna é aditiva. Visitas abertas durante o rollback ficam sem `km_entrada`. Ao voltar, rode `UPDATE visita v SET km_entrada = ve.km FROM veiculo ve WHERE ve.id = v.veiculo_id AND v.km_entrada IS NULL`. É seguro porque o código antigo cria veículo novo a cada entrada, e a km dele é a daquela entrada.

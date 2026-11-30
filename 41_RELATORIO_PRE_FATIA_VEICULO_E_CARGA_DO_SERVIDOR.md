@@ -1,6 +1,6 @@
 # 41 — Relatório pré-fatia: veículo reaproveitado e recepção carregando do servidor
 
-Exigido pelo `AGENTS.md` antes de qualquer código. Nada abaixo foi implementado. O que está marcado como **desconhecido** não foi verificado.
+Exigido pelo `AGENTS.md` antes de qualquer código. **30/11/2026: respostas Q1 = A, Q2 e Q3 como recomendado; decisões no `adr/ADR-017`.** O que está marcado como **desconhecido** não foi verificado.
 
 | Campo | Valor |
 |---|---|

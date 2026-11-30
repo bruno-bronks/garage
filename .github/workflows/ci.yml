@@ -92,8 +92,9 @@ jobs:
           # adaptador). PG-04h so roda no job postgres.
           # 30/11/2026: +2 (AP-08, AP-09 — login sob ator herdado).
           # 30/11/2026: +4 (A-22 a A-25 — selo diz a causa do modo local).
-          if [ "$passou" -lt 328 ]; then
-            echo "FALHA: contagem caiu para $passou; esperado ao menos 328."
+          # 30/11/2026: +17 (ADR-017: carga-e-veiculo 8, adaptador 5, recepcao-servidor 4).
+          if [ "$passou" -lt 345 ]; then
+            echo "FALHA: contagem caiu para $passou; esperado ao menos 345."
             echo "Teste removido e achado, nao ruido. Ver 37, secao 6."
             exit 1
           fi
@@ -157,8 +158,9 @@ jobs:
           # 27/11/2026: +19 (os 18 do job acima e PG-04h).
           # 30/11/2026: +3 (AP-08, AP-09 e PG-04i).
           # 30/11/2026: +4 (A-22 a A-25).
-          if [ "$passou" -lt 351 ]; then
-            echo "FALHA: só $passou passaram contra PostgreSQL; esperado >= 351."
+          # 30/11/2026: +18 (os 17 acima e PG-04j).
+          if [ "$passou" -lt 369 ]; then
+            echo "FALHA: só $passou passaram contra PostgreSQL; esperado >= 369."
             echo "Suspeite de testes pulando em massa, não de regressão real."
             exit 1
           fi
