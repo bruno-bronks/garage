@@ -31,3 +31,9 @@ Ver o documento `42`. Além do que ele registra, a leitura do contrato para escr
 
 - A migration marca `entrega_sem_saldo_verificado = 1` nas OS já entregues. Isso é **fato**: nenhuma entrega anterior verificou saldo.
 - Quem chamava `{command: ...}` passa a receber 400. A única chamadora era a própria tela, que muda junto.
+
+## P3 — 08/12/2026
+
+Deploy de `9844a64` na VPS, com a migration `0005` e o ensaio da tela (confirmar reparo, entrega recusada sem a declaração, entrega com checklist e declaração, visita encerrada). **Resultado relatado pelo responsável: "tudo ok". As saídas não foram anexadas**, então `entregue_a`, as duas marcas e as ações de auditoria sem o nome de quem retirou não estão registradas aqui como evidência.
+
+Não ensaiado: o rollback desta versão e o 412 entre duas abas em produção.
