@@ -12,6 +12,7 @@
 > - `POST /v1/visits/{visitId}/work-orders` e `POST /v1/visits/{visitId}/close`. As funções `acrescentarOS` e `encerrarVisitaSePronta` existiam no repositório e eram testadas lá, mas **não tinham caminho HTTP** — descoberto tentando criar a segunda OS pelo navegador. Função sem rota é função que o sistema não tem. O contrato passou de 15 para 17 operações.
 > - `CreateWorkOrder` não declarava `plate` nem `type`, e tem `additionalProperties: false`: o contrato recusava exatamente o corpo que a implementação exige. Ambos acrescentados como obrigatórios.
 > - `/v1/clients` e `/v1/vehicles` saíram do catálogo e viraram implementação (`createClient`, `listClients`, `createVehicle`, `listVehicles`). `updateClient` continuava **declarado e não implementado** (implementado em 27/11/2026, ver acima). Sem essas rotas a tela de recepção não teria como falar com o Core: `abrirVisitaComOS` exige cliente e veículo que já existam, e o formulário atual digita os três de uma vez.
+> - **08/12/2026 — ADR-019.** `WorkOrderView.visitClosedAt`: o pátio passa a ser a visita sem encerramento, e não o status da OS mais recente. Sem rota nova de visitas: a lista de OS já é carregada inteira.
 > - **30/11/2026 — ADR-018.** A rota de comandos divergia do contrato inteiro (campo `command` em vez de `type`/`commandId`/`payload`, checklist do `DeliverOrder` ignorado, `CommandResult` sem `workOrderId`/`eventIds`). Implementação alinhada ao contrato. `ConfirmRepair` e `CancelOrder` — os comandos reais da F-01 — entram aqui. `DeliverOrder` exige `paymentSettledOutsideSystem: true`, uma declaração e não uma verificação, enquanto não houver ledger. `WorkOrderView` ganha `repairConfirmedAt`, `deliveredAt`, `deliveredWithoutSegregation`, `deliveredWithoutBalanceCheck`.
 > - **30/11/2026 — ADR-017.** `CreateWorkOrder.odometerKm` (opcional) e `WorkOrderView.odometerKm`/`clientSnapshot`. `listWorkOrders` e `getWorkOrder` passam a devolver o `WorkOrderView` **completo** — antes `listWorkOrders` omitia seis campos obrigatórios (`clientId`, `vehicleId`, `complaint`, `keysReceived`, `reportedReceivedAt`, `serverReceivedAt`) e `getWorkOrder` omitia `clientId`/`vehicleId`, sem que nada acusasse. As três listagens passam a honrar `nextCursor` (200 por página); o cursor carrega a conta e é recusado em outra.
 > - **27/11/2026 — `updateClient` implementado** (ADR-016). `cliente` ganhou `revisao`; `ClientView` volta a **exigir** `etag`, agora com revisão gravada por trás. O `clientSnapshot` prometido na descrição da operação passou a existir de fato: `visita.cliente_nome` e `visita.cliente_telefone`, gravados na entrada e nunca reescritos pela edição. Antes disso a promessa era falsa — não havia retrato, só `cliente_id`. A precondição entra no hash da idempotência: mesma chave com outro `If-Match` é 409. `VehicleView` segue sem `etag`.
@@ -813,6 +814,13 @@ components:
           type:
           - integer
           - 'null'
+        visitClosedAt:
+          description: Instante do encerramento da VISITA desta OS; nulo enquanto
+            o veiculo esta no patio (FR-020, ADR-019).
+          type:
+          - string
+          - 'null'
+          format: date-time
         repairConfirmedAt:
           description: Instante do ConfirmRepair; nulo enquanto nao confirmado.
           type:

@@ -94,8 +94,9 @@ jobs:
           # 30/11/2026: +4 (A-22 a A-25 — selo diz a causa do modo local).
           # 30/11/2026: +17 (ADR-017: carga-e-veiculo 8, adaptador 5, recepcao-servidor 4).
           # 30/11/2026: +15 (ADR-018: ciclo-os-tela 10, adaptador 4, recepcao-servidor 1).
-          if [ "$passou" -lt 360 ]; then
-            echo "FALHA: contagem caiu para $passou; esperado ao menos 360."
+          # 08/12/2026: +9 (ADR-019: patio-servidor 8, adaptador 1).
+          if [ "$passou" -lt 369 ]; then
+            echo "FALHA: contagem caiu para $passou; esperado ao menos 369."
             echo "Teste removido e achado, nao ruido. Ver 37, secao 6."
             exit 1
           fi
@@ -161,8 +162,9 @@ jobs:
           # 30/11/2026: +4 (A-22 a A-25).
           # 30/11/2026: +18 (os 17 acima e PG-04j).
           # 30/11/2026: +16 (os 15 acima e PG-04k).
-          if [ "$passou" -lt 385 ]; then
-            echo "FALHA: só $passou passaram contra PostgreSQL; esperado >= 385."
+          # 08/12/2026: +10 (os 9 acima e PG-04l).
+          if [ "$passou" -lt 395 ]; then
+            echo "FALHA: só $passou passaram contra PostgreSQL; esperado >= 395."
             echo "Suspeite de testes pulando em massa, não de regressão real."
             exit 1
           fi

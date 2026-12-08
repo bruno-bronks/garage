@@ -357,3 +357,24 @@ test('PG-04k entrega sob garage_app: o RLS barra marcar como entregue a OS de ou
       await banco.fechar();
     }
   });
+
+test('PG-04l visitas sob garage_app: sem conta definida, zero linhas; com A, só as de A (o pátio lê a visita)',
+  {skip: pulo}, async () => {
+    const {banco, contas, como} = await montar();
+    try {
+      await como(contas.A, repo => repo.abrirVisitaComOS(entrada(contas.A)));
+      await como(contas.B, repo => repo.abrirVisitaComOS(entrada(contas.B)));
+
+      const sem = await banco.comEscopo({usuarioId: contas.A.usuarioId}, db =>
+        db.prepare('SELECT id, encerrada_em FROM visita').all());
+      assert.equal((sem.results ?? []).length, 0, 'sem app.conta_id o RLS deixou ver visitas');
+
+      const deA = await banco.comEscopo({usuarioId: contas.A.usuarioId, contaId: contas.A.contaId}, db =>
+        db.prepare('SELECT conta_id FROM visita').all());
+      const linhas = deA.results ?? [];
+      assert.equal(linhas.length, 1);
+      assert.equal(linhas[0].conta_id, contas.A.contaId);
+    } finally {
+      await banco.fechar();
+    }
+  });

@@ -457,3 +457,27 @@ sudo -u postgres psql -d garage -c "SELECT acao FROM auditoria ORDER BY instante
 O esperado é a OS com `delivered`, `entregue_a` preenchido e as duas marcas em `1`, e na auditoria `os.entregar` e `os.entregar.sem_segregacao`, **sem** o nome de quem retirou.
 
 **Rollback:** `git checkout 9788fbb && systemctl restart garage`. As colunas são aditivas. **Atenção:** o código antigo entrega sem a declaração e grava `entrega_sem_saldo_verificado = 0`, o que é falso. Ao voltar, rode `UPDATE ordem_servico SET entrega_sem_saldo_verificado = 1 WHERE status = 'delivered'`. É verdade para toda entrega já feita, porque nenhuma verificou saldo.
+
+## Atualizar a VPS — pátio lendo o servidor (`adr/ADR-019`)
+
+**Sem migration.** **Estado: proposto, NÃO executado.** Na VPS (`ssh garage-vps`):
+
+```bash
+cd /opt/garage && sudo git pull --ff-only && git log --oneline -1
+sudo systemctl restart garage && sleep 2 && systemctl is-active garage
+```
+
+**P3, ensaio na tela** (Ctrl+F5, selo em DADOS NO SERVIDOR):
+1. **Pátio da oficina** dentro do sistema: o rótulo diz "dados do servidor", aparecem só os carros com visita aberta, com o nome completo, e "Aguardando aprovação" e "Em serviço" dizem "Sem dados no servidor".
+2. **Abrir painel separado**: o selo diz "PAINEL · DADOS NO SERVIDOR", e o cartão mostra **só o primeiro nome**. Busque pelo sobrenome: nada deve aparecer.
+3. Entregue a OS de um carro pela recepção. Em até 60 s, o carro sai do painel separado (no pátio embutido, ao reabrir a tela).
+4. Numa janela anônima, abra `/patio.html` sem entrar: o selo diz "DADOS LOCAIS · ENTRAR" e aparecem os carros de demonstração.
+5. Confira os carros no pátio contra o banco:
+
+```bash
+sudo -u postgres psql -d garage -c "SELECT v.id, ve.placa FROM visita v JOIN veiculo ve ON ve.id = v.veiculo_id AND ve.conta_id = v.conta_id WHERE v.encerrada_em IS NULL"
+```
+
+As placas devem ser as mesmas do pátio.
+
+**Rollback:** `git checkout 9844a64 && systemctl restart garage`. Nada a desfazer no banco.

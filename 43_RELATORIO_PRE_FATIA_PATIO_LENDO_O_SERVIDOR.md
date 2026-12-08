@@ -1,6 +1,6 @@
 # 43 — Relatório pré-fatia: pátio lendo o servidor
 
-Exigido pelo `AGENTS.md` antes de qualquer código. Nada abaixo foi implementado.
+Exigido pelo `AGENTS.md` antes de qualquer código. **08/12/2026: Q1 = A; decisões no `adr/ADR-019`.** Mudança em relação a D2: a visita sem OS aberta e não encerrada aparece como "Visita a encerrar", e não some.
 
 | Campo | Valor |
 |---|---|

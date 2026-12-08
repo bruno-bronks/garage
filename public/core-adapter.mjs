@@ -335,6 +335,16 @@ export function criarAdaptadorCore({
       if (atual.status !== 'open') {
         const r = await pedir(`/v1/visits/${encodeURIComponent(atual.visitId)}/close`, {metodo: 'POST', rotulo: 'visita'});
         visita = {encerrada: Boolean(r?.closed), abertas: Number(r?.openOrders ?? 0)};
+        if (visita.encerrada) {
+          // ADR-019: o instante do encerramento é do SERVIDOR; relê em vez de
+          // inventar um relógio local. Sem isto o pátio mostraria o carro
+          // que acabou de sair.
+          const relida = osParaTela(await pedir(`/v1/work-orders/${encodeURIComponent(ordemId)}`, {metodo: 'GET'}));
+          upsert(projecao.workOrders, relida);
+          for (const o of projecao.workOrders) {
+            if (o.visitId === relida.visitId) o.visitClosedAt = relida.visitClosedAt;
+          }
+        }
       }
       return {os: atual, visita};
     },
@@ -524,7 +534,8 @@ function osParaTela(o) {
   return {
     id: o.id, number: o.number, type: o.type, visitId: o.visitId, status: o.status,
     revision: o.revision, etag: o.etag, clientId: o.clientId, vehicleId: o.vehicleId,
-    enteredAt: o.reportedReceivedAt, complaint: o.complaint, receivedBy: o.receivedBy ?? null,
+    enteredAt: o.reportedReceivedAt, serverReceivedAt: o.serverReceivedAt ?? null,
+    visitClosedAt: o.visitClosedAt ?? null, complaint: o.complaint, receivedBy: o.receivedBy ?? null,
     keys: o.keysReceived, fuel: o.fuel ?? null, belongings: o.belongings ?? null,
     notes: o.notes ?? null, km: o.odometerKm ?? null, clientSnapshot: o.clientSnapshot ?? null,
     cancellationReason: o.cancellationReason ?? null,

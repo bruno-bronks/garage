@@ -706,7 +706,10 @@ function servidorDeComandos({os = OS_S, respostaComando = null, depois = null} =
       return json({commandId: 'c', outcome: 'applied', workOrderId: os.id, revision: rev, eventIds: [], etag: `"${rev}"`});
     }
     if (metodo === 'GET' && caminho === `/v1/work-orders/${os.id}`) return json(estado.os);
-    if (metodo === 'POST' && caminho.endsWith('/close')) return json({visitId: os.visitId, closed: true, openOrders: 0});
+    if (metodo === 'POST' && caminho.endsWith('/close')) {
+      estado.os = {...estado.os, visitClosedAt: '2026-12-08T12:00:00.000Z'};
+      return json({visitId: os.visitId, closed: true, openOrders: 0});
+    }
     return json({}, 404);
   };
   f.chamadas = [];
@@ -776,4 +779,16 @@ test('A-34 412 (outra aba mexeu): recarrega a projeção e avisa, sem tentar de 
   await assert.rejects(() => a.executarComando({ordemId: 'os-s1', acao: 'confirmar'}), e => e.codigo === 'STALE');
   assert.equal(f.chamadas.filter(x => x.caminho.endsWith('/commands')).length, 1, 'tentou de novo às cegas');
   assert.ok(f.chamadas.filter(x => x.caminho === '/v1/work-orders-list').length > listasAntes, 'não recarregou');
+});
+
+test('A-35 a projeção carrega visitClosedAt e serverReceivedAt, e a visita encerrada pela tela aparece encerrada', async () => {
+  const {a} = await prontoComComandos({depois: {status: 'delivered'}});
+  let o = a.vistaDaRecepcao({history: []}).workOrders[0];
+  assert.equal(o.visitClosedAt, null);
+  assert.equal(o.serverReceivedAt, OS_S.serverReceivedAt);
+
+  await a.executarComando({ordemId: 'os-s1', acao: 'entregar', entregueA: 'Rogério', pagamentoAcertado: true,
+    checklist: {qualityReviewed: true, itemsReturned: true, instructionsGiven: true}});
+  o = a.vistaDaRecepcao({history: []}).workOrders[0];
+  assert.equal(o.visitClosedAt, '2026-12-08T12:00:00.000Z', 'o pátio continuaria mostrando o carro que saiu');
 });
