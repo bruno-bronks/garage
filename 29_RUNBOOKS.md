@@ -481,3 +481,7 @@ sudo -u postgres psql -d garage -c "SELECT v.id, ve.placa FROM visita v JOIN vei
 As placas devem ser as mesmas do pátio.
 
 **Rollback:** `git checkout 9844a64 && systemctl restart garage`. Nada a desfazer no banco.
+
+### Correção de 08/12/2026: a migration da ADR-018 não tinha sido aplicada
+
+A VPS foi de `37f1933` direto para `4ab35ed`. Antes de qualquer ensaio, aplique a `0005` da seção da ADR-018 (backup, `psql -1 ... -f drizzle/pg/0005_entrega_declarada.sql`, conferência esperando 0, restart). **Regra daqui em diante: todo P3 começa colando a saída de `git log --oneline -1` da VPS.**

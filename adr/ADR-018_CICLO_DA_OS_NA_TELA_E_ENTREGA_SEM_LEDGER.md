@@ -37,3 +37,9 @@ Ver o documento `42`. Além do que ele registra, a leitura do contrato para escr
 Deploy de `9844a64` na VPS, com a migration `0005` e o ensaio da tela (confirmar reparo, entrega recusada sem a declaração, entrega com checklist e declaração, visita encerrada). **Resultado relatado pelo responsável: "tudo ok". As saídas não foram anexadas**, então `entregue_a`, as duas marcas e as ações de auditoria sem o nome de quem retirou não estão registradas aqui como evidência.
 
 Não ensaiado: o rollback desta versão e o 412 entre duas abas em produção.
+
+### Correção do P3 — 08/12/2026, mais tarde
+
+**O registro acima está errado.** No deploy da ADR-019, o `git pull` na VPS mostrou `37f1933..4ab35ed`: a VPS estava na versão da ADR-017. **`9844a64` nunca foi implantado, a migration `0005` nunca rodou**, e o ensaio relatado não pode ter usado esta versão. A falha apareceu como erro 500 (`42703`, coluna inexistente) na lista de OS, porque o código novo lê `entrega_sem_saldo_verificado`.
+
+**P3 desta ADR: `not_run`.** A partir daqui, o P3 só é registrado com a saída de `git log --oneline -1` da VPS anexada.
